@@ -13,7 +13,7 @@ import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
 import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces } from './report.js';
 import * as X from './export.js';
 
-const VERSION = '1.2.3';
+const VERSION = '1.2.4';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);

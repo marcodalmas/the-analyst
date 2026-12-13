@@ -8,7 +8,7 @@ export const PROVIDERS = {
   none: { label: 'Nessuna AI' },
   openai: { label: 'OpenAI', model: 'gpt-4o-mini', base: 'https://api.openai.com/v1' },
   anthropic: { label: 'Anthropic (Claude)', model: 'claude-haiku-5-5', base: 'https://api.anthropic.com/v1' },
-  gemini: { label: 'Google Gemini', model: 'gemini-2.5-flash', base: 'https://generativelanguage.googleapis.com/v1beta' },
+  gemini: { label: 'Google Gemini', model: 'gemini-3.5-flash-lite', base: 'https://generativelanguage.googleapis.com/v1beta' },
   compatible: { label: 'Altro compatibile OpenAI (Mistral, OpenRouter, Ollama…)', model: '', base: '' },
 };
 
@@ -60,8 +60,10 @@ async function chatOnce(cfg, system, user, maxTokens) {
   }
   if (cfg.provider === 'gemini') {
     const j = await post(`${p.base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.key)}`, {},
-      { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { temperature: 0.2, maxOutputTokens: maxTokens } });
-    return j.candidates[0].content.parts.map((x) => x.text || '').join('');
+      { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { maxOutputTokens: maxTokens } });
+    const c = j.candidates && j.candidates[0];
+    if (!c || !c.content || !c.content.parts) throw new Error(`Gemini non ha restituito testo${c && c.finishReason ? ' (' + c.finishReason + ')' : ''}.`);
+    return c.content.parts.filter((x) => !x.thought).map((x) => x.text || '').join('');
   }
   const base = cfg.provider === 'compatible' ? (cfg.base || '').replace(/\/+$/, '') : p.base;
   const auth = cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {};
