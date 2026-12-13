@@ -14,22 +14,45 @@ export const PROVIDERS = {
 
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)) || null; } catch { return null; } };
 export function loadAIConfig() {
-  const own = read('ta.ai'); if (own && own.provider) return { ...own, from: 'own' };
-  const led = read('bp.ai'); if (led && led.provider && led.provider !== 'none') return { ...led, from: 'ledger' };
+  const own = read('ta.ai'); const led = read('bp.ai');
+  if (own && own.provider) {
+    // Fornitore scelto qui ma senza chiave: usa la chiave di The Ledger se è dello stesso fornitore.
+    if (!own.key && led && led.provider === own.provider && led.key) return { ...own, key: led.key, from: 'own+ledger' };
+    return { ...own, from: 'own' };
+  }
+  if (led && led.provider && led.provider !== 'none') return { ...led, from: 'ledger' };
   return { provider: 'none' };
 }
 export function saveAIConfig(c) { localStorage.setItem('ta.ai', JSON.stringify(c)); }
 export const aiReady = (c) => c && c.provider && c.provider !== 'none' && PROVIDERS[c.provider] && (c.key || c.provider === 'compatible') && (c.model || PROVIDERS[c.provider].model);
 
 async function post(url, headers, body) {
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  let r;
+  try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }); }
+  catch (e) { throw new Error(`Non riesco a raggiungere il fornitore di AI (${new URL(url).host}): controlla la connessione o l'indirizzo.`); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((j.error && (j.error.message || j.error)) || `Errore AI ${r.status}`);
+  if (!r.ok) {
+    const m = (j.error && (j.error.message || (typeof j.error === 'string' ? j.error : ''))) || j.message || '';
+    const hint = r.status === 401 || r.status === 403 ? ' — chiave API non valida o senza permessi.' : r.status === 404 ? ' — modello inesistente o indirizzo sbagliato.' : r.status === 429 ? ' — limite di utilizzo o credito esaurito.' : '';
+    const err = new Error(`Errore AI ${r.status}${m ? ': ' + m : ''}${hint}`); err.status = r.status; throw err;
+  }
   return j;
 }
 
+// Riprova con meno token di risposta se il modello non accetta il valore richiesto.
+const tooMany = (e) => e && e.status === 400 && /max_tokens|max_completion_tokens|maxOutputTokens|maximum|too large|exceeds/i.test(e.message);
+
 export async function chat(cfg, system, user, maxTokens = 1500) {
+  for (const t of [maxTokens, 8192, 4096]) {
+    if (t > maxTokens) continue;
+    try { return await chatOnce(cfg, system, user, t); }
+    catch (e) { if (!tooMany(e) || t === 4096) throw e; }
+  }
+}
+
+async function chatOnce(cfg, system, user, maxTokens) {
   const p = PROVIDERS[cfg.provider]; const model = cfg.model || p.model;
+  if (!aiReady(cfg)) throw new Error('AI non configurata: scegli il fornitore e inserisci la chiave in Impostazioni → AI.');
   if (cfg.provider === 'anthropic') {
     const j = await post(`${p.base}/messages`, { 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
       { model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] });
@@ -127,4 +150,11 @@ export async function pdfToChunks(file, onProgress) {
     if (onProgress) onProgress(p, doc.numPages);
   }
   return { pages: doc.numPages, chunks: textToChunks(lines, 1800, (i) => `p. ${page[i]}`) };
+}
+
+/** Prova veloce del fornitore scelto. */
+export async function testAI(cfg) {
+  const t0 = Date.now();
+  const out = await chat(cfg, 'Rispondi in italiano in una frase.', 'Traduci in italiano: "Net earnings attributable to the company increased 12%."', 100);
+  return `Funziona (${PROVIDERS[cfg.provider].label}${cfg.model ? ' · ' + cfg.model : ' · ' + PROVIDERS[cfg.provider].model}, ${((Date.now() - t0) / 1000).toFixed(1)} s): «${String(out).trim().slice(0, 160)}»`;
 }

@@ -8,12 +8,12 @@ import { analyze, RATIOS, RATIO, checklist, valuation, VAL_DEFAULTS, oeSuggestio
 import { parseTable, toYearValues, parseNum } from './paste.js';
 import * as SEC from './sec.js';
 import * as M from './market.js';
-import { PROVIDERS, loadAIConfig, saveAIConfig, aiReady, ask, search, pdfToChunks } from './ai.js';
+import { PROVIDERS, loadAIConfig, saveAIConfig, aiReady, ask, search, pdfToChunks, testAI } from './ai.js';
 import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
 import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces } from './report.js';
 import * as X from './export.js';
 
-const VERSION = '1.2.2';
+const VERSION = '1.2.3';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -780,14 +780,14 @@ const repOf = (co, fy) => app.st.rep.get(`${co.ticker}:${fy}`) || { ticker: co.t
 function reportView(c) {
   const { co } = c;
   const yrs = reportYears(co);
-  if (!yrs.length) return `<div class="card"><p class="note">Per la relazione annuale serve un 10-K (scarica i dati dalla SEC con ↻) oppure una relazione annuale in PDF caricata nella scheda Documenti, indicando l'esercizio.</p>${co.cik ? '<button class="btn" data-act="sec">Scarica dalla SEC</button>' : ''}</div>`;
+  if (!yrs.length) return `<div class="card"><p class="note">Non ci sono ancora 10-K per questo titolo. Tocca ↻ in alto (o il pulsante qui sotto) per scaricare dalla SEC l'elenco dei bilanci depositati. Per la relazione annuale serve un 10-K oppure una relazione annuale in PDF caricata nella scheda Documenti, indicando l'esercizio.</p>${co.cik ? '<button class="btn" data-act="sec">Scarica dalla SEC</button>' : ''}</div>`;
   const sel = (app.ui.repFy || {})[co.ticker] && yrs.find((y) => y.fy === app.ui.repFy[co.ticker]) ? yrs.find((y) => y.fy === app.ui.repFy[co.ticker]) : yrs[0];
   const rep = repOf(co, sel.fy);
   const cfg = loadAIConfig(); const aiOn = aiReady(cfg);
   const done = SECTIONS.filter((s) => rep.sections[s.id]).length;
   const totalDone = yrs.reduce((a, y) => a + SECTIONS.filter((s) => repOf(co, y.fy).sections[s.id]).length, 0);
   const chips = `<div class="chips yearchips">${yrs.map((y) => { const n = SECTIONS.filter((s) => repOf(co, y.fy).sections[s.id]).length; return `<button class="chip ${y.fy === sel.fy ? 'on' : ''}" data-act="rep-fy" data-v="${y.fy}">${y.fy}${n ? `<small>${n}/${SECTIONS.length}</small>` : ''}</button>`; }).join('')}</div>`;
-  const head = `<div class="card"><div class="sechead"><h2 class="sec">Esercizio ${sel.fy}</h2><span class="note">${done}/${SECTIONS.length} sezioni</span></div>${chips}
+  const head = (app.repError ? `<div class="card connect"><h2 class="sec">Generazione non riuscita</h2><p class="err">${esc(app.repError)}</p><p class="note">Controlla in Impostazioni → AI con "Prova l'AI". Se l'errore riguarda il testo del 10-K, verifica la funzione SEC.</p></div>` : '') + `<div class="card"><div class="sechead"><h2 class="sec">Esercizio ${sel.fy}</h2><span class="note">${done}/${SECTIONS.length} sezioni</span></div>${chips}
     <p class="note">Fonte: ${esc(sel.label)}. ${sel.f ? `<a target="_blank" rel="noopener" href="${SEC.viewerUrl(co.cik, sel.f)}">Apri l'originale ↗</a>` : ''}</p>
     ${aiOn ? `<div class="actions">${done < SECTIONS.length ? `<button class="btn" data-act="rep-year">Genera le sezioni mancanti del ${sel.fy}</button>` : ''}${yrs.length * SECTIONS.length - totalDone > 0 ? `<button class="btn light" data-act="rep-all">Genera per tutti gli anni (${yrs.length * SECTIONS.length - totalDone} sezioni)</button>` : ''}</div>
       <p class="note">Ogni sezione è scritta dall'AI (${esc(PROVIDERS[cfg.provider].label)}${cfg.model ? ' · ' + esc(cfg.model) : ''}) leggendo solo il bilancio di quell'anno e traducendolo in italiano. Sotto ogni sezione puoi aprire il testo originale per verificare. Un esercizio richiede circa 5–8 chiamate; con i modelli economici costa pochi centesimi.</p>`
@@ -834,7 +834,7 @@ function oneOffTable(c, fy) {
 async function genSections(co, list) {
   const cfg = loadAIConfig();
   if (!aiReady(cfg)) return toast('Scegli prima un fornitore di AI (Impostazioni → AI)', 5000);
-  app.batch = { stop: false };
+  app.batch = { stop: false }; app.repError = null;
   let n = 0, errors = 0;
   try {
     for (const [fy, secId] of list) {
@@ -854,6 +854,7 @@ async function genSections(co, list) {
         render();
       } catch (e) {
         errors++; console.error(e);
+        app.repError = `${fy} · ${sec.it}: ${e.message}`;
         toast(`${fy} · ${sec.it}: ${e.message}`, 7000);
         if (/401|403|invalid.*key|api key|quota|credit|billing/i.test(e.message)) break;
       }
@@ -1004,7 +1005,9 @@ function settingsView() {
       <label class="field">Chiave API<input id="ai-k" type="password" value="${esc(own.key || '')}" placeholder="${ai.from === 'ledger' ? 'da The Ledger' : ''}"></label>
       <label class="field">Modello (facoltativo)<input id="ai-m" value="${esc(own.model || '')}" placeholder="${esc((PROVIDERS[own.provider || ai.provider] || {}).model || '')}"></label>
       <label class="field">Indirizzo (solo "compatibile OpenAI")<input id="ai-b" value="${esc(own.base || '')}"></label>
-      <div class="actions"><button class="btn light" data-act="save-ai">Salva</button>${own.provider ? '<button class="btn light" data-act="reset-ai">Torna a The Ledger</button>' : ''}</div>
+      <div class="actions"><button class="btn light" data-act="save-ai">Salva</button><button class="btn light" data-act="ai-test">Prova l'AI</button>${own.provider ? '<button class="btn light" data-act="reset-ai">Torna a The Ledger</button>' : ''}</div>
+      ${!aiReady(ai) && ai.provider !== 'none' ? '<p class="err">Manca la chiave API del fornitore scelto: senza chiave l\'app non può generare nulla.</p>' : ''}
+      ${app.aiTest ? `<p class="${app.aiTest.ok ? 'note' : 'err'}">${esc(app.aiTest.msg)}</p>` : ''}
       <p class="note">Le domande mandano al fornitore solo i passaggi dei documenti pertinenti (pochi kB), non l'intero 10-K.</p></div>
     <div class="card stack"><h2 class="sec">Backup e importazione</h2>
       <button class="btn light block" data-act="export">Scarica il backup (JSON)</button>
@@ -1144,7 +1147,13 @@ async function onClick(e) {
       case 'sec-check': setBusy('Verifico la funzione sec…'); app.secCheck = await app.sync.secCheck(); setBusy(null); render(); break;
       case 'sync': await runSync(false); break;
       case 'save-keys': M.setKeys({ finnhub: document.getElementById('k-fh').value.trim(), alphavantage: document.getElementById('k-av').value.trim() }); toast('Chiavi salvate'); render(); break;
-      case 'save-ai': saveAIConfig({ provider: document.getElementById('ai-p').value, key: document.getElementById('ai-k').value.trim(), model: document.getElementById('ai-m').value.trim(), base: document.getElementById('ai-b').value.trim() }); toast('Impostazioni AI salvate'); render(); break;
+      case 'save-ai': saveAIConfig({ provider: document.getElementById('ai-p').value, key: document.getElementById('ai-k').value.trim(), model: document.getElementById('ai-m').value.trim(), base: document.getElementById('ai-b').value.trim() }); app.aiTest = null; toast('Impostazioni AI salvate'); render(); break;
+      case 'ai-test': {
+        saveAIConfig({ provider: document.getElementById('ai-p').value, key: document.getElementById('ai-k').value.trim(), model: document.getElementById('ai-m').value.trim(), base: document.getElementById('ai-b').value.trim() });
+        setBusy('Provo l’AI…');
+        try { app.aiTest = { ok: true, msg: await testAI(loadAIConfig()) }; } catch (err) { app.aiTest = { ok: false, msg: err.message }; }
+        setBusy(null); render(); break;
+      }
       case 'reset-ai': localStorage.removeItem('ta.ai'); render(); break;
       case 'export': {
         const data = await app.store.exportBackup();
