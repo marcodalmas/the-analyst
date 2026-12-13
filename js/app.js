@@ -13,8 +13,9 @@ import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
 import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces, buildBridge, parseBridge, getLang, setLang, parseHeader, readAnswerFile, buildBridgeMulti, splitByHeader } from './report.js';
 import * as L from './lock.js';
 import * as X from './export.js';
+import { groupAsReported } from './groups.js';
 
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -525,7 +526,7 @@ function asReportedView(c) {
   const missing = xbrlFl.filter((f) => !fs.some((x) => x.acc === f.acc));
   if (!co.cik) return `<div class="card"><p class="note">I prospetti come depositati arrivano dalla SEC. Per una società senza dati SEC carica la relazione annuale in PDF nella scheda Documenti: puoi leggerla e farle domande.</p></div>`;
   const head = `<div class="card"><div class="toolbar"><div class="chips">${[['is', 'Conto economico'], ['bs', 'Stato patrimoniale'], ['cf', 'Rendiconto'], ['ci', 'Conto ec. complessivo'], ['eq', 'Patrimonio netto']].map(([k, l]) => `<button class="chip ${st === k ? 'on' : ''}" data-act="arst" data-v="${k}">${l}</button>`).join('')}</div>
-    <div class="chips">${st === 'is' ? `<button class="chip ${app.ui.arPct ? 'on' : ''}" data-act="arpct">% dei ricavi</button>` : ''}<button class="chip ${mode === 'orig' ? 'on' : ''}" data-act="armode" data-v="orig">Come pubblicati</button><button class="chip ${mode === 'last' ? 'on' : ''}" data-act="armode" data-v="last">Ultimi riesposti</button></div></div>`;
+    <div class="chips">${st === 'is' ? `<button class="chip ${app.ui.arPct ? 'on' : ''}" data-act="arpct">% dei ricavi</button>` : ''}<button class="chip ${!app.ui.arFlat ? 'on' : ''}" data-act="arflat" data-v="0">Voci di sintesi</button><button class="chip ${app.ui.arFlat ? 'on' : ''}" data-act="arflat" data-v="1">Riga per riga</button></div><div class="chips"><button class="chip ${mode === 'orig' ? 'on' : ''}" data-act="armode" data-v="orig">Come pubblicati</button><button class="chip ${mode === 'last' ? 'on' : ''}" data-act="armode" data-v="last">Ultimi riesposti</button></div></div>`;
   let extraCard = '';
   let table = '';
   if (st === 'eq' || st === 'ci') {
@@ -536,20 +537,39 @@ function asReportedView(c) {
     const m = SEC.mergeAsReported(fs, st, mode, anchorOf(c.A));
     if (m.years.length) {
       const ys = m.years.slice().reverse();
-      const rev = st === 'is' ? revenueRow(m.rows) : null;
+      const groups = !app.ui.arFlat ? groupAsReported(m, st) : null;
+      const revG = groups && st === 'is' ? groups.find((g) => g.id === 'rev') : null;
+      const rev = st === 'is' ? (revG ? { v: revG.v } : revenueRow(m.rows)) : null;
       const pct = st === 'is' && app.ui.arPct && rev;
-      const cell = (r, y) => {
-        if (pct && !r.ps && !r.sh) {
-          const p = ok(r.v[y]) && rev.v[y] ? r.v[y] / rev.v[y] : null, p0 = ok(r.v[y - 1]) && rev.v[y - 1] ? r.v[y - 1] / rev.v[y - 1] : null;
-          return fPct(p) + (r !== rev && ok(p) && ok(p0) ? ppTag((p - p0) * 100, isCostRow(r) ? -1 : 0) : '');
+      const cellV = (val, prev, y, { ps, sh, isRev, cost }) => {
+        if (pct && !ps && !sh) {
+          const p = ok(val) && rev.v[y] ? val / rev.v[y] : null, p0 = ok(prev) && rev.v[y - 1] ? prev / rev.v[y - 1] : null;
+          return fPct(p) + (!isRev && ok(p) && ok(p0) ? ppTag((p - p0) * 100, cost ? -1 : 0) : '');
         }
-        return r.ps ? fPs(r.v[y]) : fNum(r.v[y]);
+        return ps ? fPs(val) : fNum(val);
       };
-      table = `<div class="scroll sticky1"><table class="full stmt ar"><thead><tr><th>${esc(co.cur || '')} ${pct ? '% ricavi' : 'mln'}</th>${ys.map((y) => `<th>${y}</th>`).join('')}</tr></thead><tbody>
-        ${m.rows.map((r) => `<tr class="${r.h ? 'h' : ''} ${r === rev ? 'sum' : ''}"><td title="${esc(r.key)}">${esc(r.l)}</td>${r.h ? `<td colspan="${ys.length}"></td>` : ys.map((y) => `<td class="${r.src[y] && !r.src[y].own && mode === 'orig' ? 'der' : ''}">${cell(r, y)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      const cell = (r, y) => cellV(r.v[y], r.v[y - 1], y, { ps: r.ps, sh: r.sh, isRev: r === rev, cost: isCostRow(r) });
+      const derCls = (r, y) => (r.src[y] && !r.src[y].own && mode === 'orig' ? 'der' : '');
+      let body;
+      if (groups) {
+        const open = app.ui.arOpen || {};
+        body = groups.map((g) => {
+          const gk = `${st}:${g.id}`, isOpen = !!open[gk];
+          const gcells = ys.map((y) => `<td>${g.noSum ? '' : cellV(g.v[y], g.v[y - 1], y, { isRev: g.id === 'rev', cost: g.cost })}</td>`).join('');
+          const kids = g.rows.map((r) => `<tr class="sub ${isOpen ? 'show' : ''}" data-g="${gk}"><td title="${esc(r.key)}">${esc(r.l)}</td>${ys.map((y) => `<td class="${derCls(r, y)}">${cell(r, y)}</td>`).join('')}</tr>`).join('');
+          if (g.key && g.rows.length === 1) return `<tr class="grp key solo" title="${esc(g.rows[0].l)}"><td><span class="caret"></span>${esc(g.it)}</td>${gcells}</tr>`;
+          return `<tr class="grp ${g.key ? 'key' : ''} ${isOpen ? 'open' : ''}" data-act="argrp" data-v="${gk}"><td><span class="caret">›</span>${esc(g.it)}<span class="gn">${g.rows.length}</span>${g.sum ? '<span class="gs" title="Somma delle righe: il deposito non riporta un totale per questa voce">Σ</span>' : ''}</td>${gcells}</tr>${kids}`;
+        }).join('');
+      } else {
+        body = m.rows.map((r) => `<tr class="${r.h ? 'h' : ''} ${r === rev ? 'sum' : ''}"><td title="${esc(r.key)}">${esc(r.l)}</td>${r.h ? `<td colspan="${ys.length}"></td>` : ys.map((y) => `<td class="${derCls(r, y)}">${cell(r, y)}</td>`).join('')}</tr>`).join('');
+      }
+      table = `${groups ? `<div class="toolbar"><span class="note">Tocca una voce per vedere le righe del bilancio.</span><div class="chips"><button class="chip" data-act="argrp-all" data-v="1">Apri tutte</button><button class="chip" data-act="argrp-all" data-v="0">Chiudi tutte</button></div></div>` : ''}
+        <div class="scroll sticky1"><table class="full stmt ar ${groups ? 'grouped' : ''}"><thead><tr><th>${esc(co.cur || '')} ${pct ? '% ricavi' : 'mln'}</th>${ys.map((y) => `<th>${y}</th>`).join('')}</tr></thead><tbody>
+        ${body}</tbody></table></div>
         ${st === 'is' && app.ui.arPct && !rev ? '<p class="err">Non trovo la riga dei ricavi in questo prospetto.</p>' : ''}
-        <p class="note">Voci e ordine come nei 10-K della società. "Come pubblicati": ogni anno con i numeri del suo deposito (in corsivo i valori presi da un deposito successivo perché quello dell'anno manca). "Ultimi riesposti": i numeri più recenti, dopo eventuali correzioni o riclassifiche. Importi in milioni, per azione in unità.</p>`;
-      if (st === 'is' && rev) extraCard = arCostRanking(m, rev);
+        <p class="note">${groups ? `Voci di sintesi uguali per tutti gli anni, assegnate dall'app in base al codice XBRL e al nome di ogni riga; dentro ogni voce le righe con i nomi usati dalla società in ciascun anno. Il valore della voce è il totale riportato nel bilancio o, se manca, la somma delle sue righe (Σ). ` : 'Voci e ordine come nei 10-K della società. '}"Come pubblicati": ogni anno con i numeri del suo deposito (in corsivo i valori presi da un deposito successivo perché quello dell'anno manca). "Ultimi riesposti": i numeri più recenti, dopo eventuali correzioni o riclassifiche. Importi in milioni, per azione in unità.</p>`;
+      if (st === 'is' && groups && rev) extraCard = arGroupRanking(groups, m.years, rev);
+      else if (st === 'is' && rev) extraCard = arCostRanking(m, rev);
     } else table = '<p class="note">Nessun prospetto scaricato. Scaricali qui sotto.</p>';
   }
   const list = fl.length ? `<div class="card"><div class="sechead"><h2 class="sec">Depositi annuali</h2></div>
@@ -571,6 +591,17 @@ function revenueRow(rows) {
   return cand.find((r) => /total/i.test(r.l)) || cand[0] || rows.find((r) => !r.h && /^(total )?(net )?(revenues?|sales)/i.test(r.l)) || null;
 }
 const isCostRow = (r) => !r.h && !r.ps && !r.sh && (/(Cost|Expense|Charges?|Impairment|Depreciation|Amortization|Provision|Loss)/.test(r.c || '') || /\b(costs?|expenses?|charges?)\b/i.test(r.l)) && !/\btotal\b/i.test(r.l) && !/(IncomeLoss|ProfitLoss|ComprehensiveIncome|GrossProfit|EarningsPerShare|IncomeTax)/.test(r.c || '') && !/\b(net (earnings|income|loss)|comprehensive|income tax|before (income )?taxes)\b/i.test(r.l);
+function arGroupRanking(groups, ys, rev) {
+  if (!ys.length) return '';
+  const to = ys[ys.length - 1], from = ys[0];
+  const inc = (g, y) => (ok(g.v[y]) && rev.v[y] ? g.v[y] / rev.v[y] : null);
+  const items = groups.filter((g) => g.cost).map((g) => {
+    const vals = ys.map((y) => inc(g, y)).filter(ok); if (!vals.length) return null;
+    const last = inc(g, to), prev = inc(g, to - 1), first = inc(g, from);
+    return { label: g.it, avg: vals.reduce((a, b) => a + b, 0) / vals.length, last, yoy: ok(last) && ok(prev) ? (last - prev) * 100 : null, dper: ok(last) && ok(first) ? (last - first) * 100 : null };
+  }).filter((x) => x && ok(x.last)).sort((a, b) => Math.abs(b.avg) - Math.abs(a.avg));
+  return rankingHtml(items, from, to, 'Voci di costo più rilevanti (come depositate)', `Voci di sintesi ordinate per incidenza media sui ricavi ${from}–${to}. Per il dettaglio riga per riga scegli "Riga per riga".`);
+}
 function arCostRanking(m, rev) {
   const ys = m.years; if (ys.length < 1) return '';
   const to = ys[ys.length - 1], from = ys[0];
@@ -1179,6 +1210,20 @@ async function onClick(e) {
       case 'del-co': if (confirm(`Eliminare ${co.ticker} e tutti i suoi dati?`)) { await app.store.remove('co:' + co.ticker); for (const f of filingsOf(co.ticker)) await app.store.remove(`ar:${co.ticker}:${f.acc}`); for (const k of [...app.st.rep.keys()].filter((k) => k.startsWith(co.ticker + ':'))) await app.store.remove('rep:' + k); await reload(); scheduleSync(); location.hash = '#/'; } break;
       case 'arst': app.ui.arSt = el.dataset.v; saveUI(); render(); break;
       case 'armode': app.ui.arMode = el.dataset.v; saveUI(); render(); break;
+      case 'arflat': app.ui.arFlat = el.dataset.v === '1'; saveUI(); render(); break;
+      case 'argrp': {
+        const k = el.dataset.v; const open = (app.ui.arOpen ||= {});
+        if (open[k]) delete open[k]; else open[k] = 1;
+        el.classList.toggle('open', !!open[k]);
+        document.querySelectorAll(`tr.sub[data-g="${k}"]`).forEach((tr) => tr.classList.toggle('show', !!open[k]));
+        saveUI(); break;
+      }
+      case 'argrp-all': {
+        const on = el.dataset.v === '1'; const open = (app.ui.arOpen ||= {});
+        document.querySelectorAll('tr.grp[data-v]').forEach((tr) => { const k = tr.dataset.v; if (on) open[k] = 1; else delete open[k]; tr.classList.toggle('open', on); });
+        document.querySelectorAll('tr.sub[data-g]').forEach((tr) => tr.classList.toggle('show', on));
+        saveUI(); break;
+      }
       case 'ar-all': { const have = new Set(filingsOf(co.ticker).map((f) => f.acc)); await downloadAsReported(co, (co.filings || []).filter((f) => (f.xbrl || f.ixbrl) && !have.has(f.acc)).map((f) => f.acc)); break; }
       case 'ar-one': await downloadAsReported(co, [el.dataset.acc]); break;
       case 'ar-open': app.arSel = null; app.arHtml = null; openModal(filingModal(co, el.dataset.acc)); break;

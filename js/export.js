@@ -5,6 +5,7 @@ import { FIELDS, STATEMENTS, byStatement } from './schema.js';
 import { RATIOS, metric, windowYears, avg, cagr } from './calc.js';
 import { mergeAsReported, ONE_OFF } from './sec.js';
 import { SECTIONS } from './report.js';
+import { groupAsReported } from './groups.js';
 
 const ok = (x) => x != null && Number.isFinite(x);
 const today = () => new Date().toISOString().slice(0, 10);
@@ -165,9 +166,17 @@ export async function companyWorkbook(c, filings, reps) {
     const m = mergeAsReported(filings, st, 'orig', anchor);
     if (!m.years.length) continue;
     const ys = m.years.slice().reverse();
+    // Voci di sintesi con le righe del bilancio raggruppate sotto (struttura apribile in Excel).
+    const groups = groupAsReported(m, st) || [];
     const rows = [[`${name.replace('Dep. ', 'Come depositato: ')} (milioni)`, 'Concetto XBRL', ...ys]];
-    for (const r of m.rows) rows.push([r.l, r.key, ...(r.h ? [] : ys.map((y) => (ok(r.v[y]) ? r.v[y] : '')))]);
-    XLSX.utils.book_append_sheet(wb, sheetFromRows(XLSX, rows, [52, 30, ...ys.map(() => 12)], () => '#,##0.0'), name);
+    const lv = [{}];
+    for (const g of groups) {
+      rows.push([g.it.toUpperCase(), g.sum ? 'somma delle righe' : '', ...ys.map((y) => (!g.noSum && ok(g.v[y]) ? g.v[y] : ''))]); lv.push({});
+      for (const r of g.rows) { rows.push(['    ' + r.l, r.key, ...ys.map((y) => (ok(r.v[y]) ? r.v[y] : ''))]); lv.push({ level: 1 }); }
+    }
+    const ws = sheetFromRows(XLSX, rows, [56, 30, ...ys.map(() => 12)], () => '#,##0.0');
+    ws['!rows'] = lv;
+    XLSX.utils.book_append_sheet(wb, ws, name);
   }
 
   // Relazioni annuali

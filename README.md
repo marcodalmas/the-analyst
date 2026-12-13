@@ -89,6 +89,10 @@ Per le relazioni in PDF (società non americane o anni prima del 2009), quando l
 - **Esporta e conserva** (nella Sintesi) crea il file Excel, il CSV dei bilanci o il file completo del titolo.
 - **Impostazioni → Backup → Importa** accetta il file di un titolo o il backup completo e unisce i dati: per gli anni già presenti restano i valori attuali, salvo quelli che nel file risultano inseriti a mano.
 
+## Prospetti come depositati: voci di sintesi
+
+Nella scheda "Come depositati" conto economico, stato patrimoniale e rendiconto sono mostrati per **voci di sintesi** in italiano (Ricavi, Costi per prodotti e servizi venduti, Spese commerciali generali e amministrative, Liquidità, Debiti finanziari a lungo, Flusso di cassa operativo…), uguali per tutti gli anni. Tocca una voce per aprire le righe del bilancio con i nomi usati dalla società in ciascun anno. L'app assegna le righe in base al codice XBRL, al nome della riga e al titolo sotto cui si trova. Il valore della voce è il totale riportato nel bilancio o, se manca, la somma delle righe (Σ). "Riga per riga" mostra il prospetto com'è depositato. Nell'Excel le righe sono raggruppate sotto ogni voce.
+
 ## Limiti da sapere
 
 - Per le società che non depositano alla SEC (es. europee) i dati vanno incollati o letti dal PDF della relazione annuale.
