@@ -502,3 +502,13 @@ details.readmore > .md { margin-top: 8px; }
 .repfoot .note { margin: 0; }
 .md.full { font-family: var(--serif); font-size: 16px; line-height: 1.55; }
 .card.connect { border-left: 4px solid var(--blue); }
+.bridge { border-top: 1px solid var(--line2); margin-top: 12px; padding-top: 4px; }
+.bridge .cap3 { margin-top: 10px; }
+ol.steps { padding-left: 20px; margin: 6px 0 10px; font-family: var(--sans); font-size: 14px; line-height: 1.5; }
+ol.steps li { margin-bottom: 10px; }
+ol.steps .chips { display: inline-flex; margin-left: 6px; vertical-align: middle; }
+.reader { font-family: var(--serif); font-size: 16px; line-height: 1.55; max-width: 760px; }
+.reader p { margin: 0 0 10px; }
+.reader p.subh { font-family: var(--sans); font-weight: 700; font-size: 14px; margin-top: 16px; }
+.reader h4 { font-family: var(--sans); font-size: 13px; letter-spacing: .05em; text-transform: uppercase; margin: 20px 0 8px; }
+.sechead .chips { justify-content: flex-end; }

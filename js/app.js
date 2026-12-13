@@ -10,10 +10,10 @@ import * as SEC from './sec.js';
 import * as M from './market.js';
 import { PROVIDERS, loadAIConfig, saveAIConfig, aiReady, ask, search, pdfToChunks, testAI } from './ai.js';
 import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
-import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces } from './report.js';
+import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces, buildBridge, parseBridge, getLang, setLang } from './report.js';
 import * as X from './export.js';
 
-const VERSION = '1.2.4';
+const VERSION = '1.3.0';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -789,19 +789,21 @@ function reportView(c) {
   const chips = `<div class="chips yearchips">${yrs.map((y) => { const n = SECTIONS.filter((s) => repOf(co, y.fy).sections[s.id]).length; return `<button class="chip ${y.fy === sel.fy ? 'on' : ''}" data-act="rep-fy" data-v="${y.fy}">${y.fy}${n ? `<small>${n}/${SECTIONS.length}</small>` : ''}</button>`; }).join('')}</div>`;
   const head = (app.repError ? `<div class="card connect"><h2 class="sec">Generazione non riuscita</h2><p class="err">${esc(app.repError)}</p><p class="note">Controlla in Impostazioni → AI con "Prova l'AI". Se l'errore riguarda il testo del 10-K, verifica la funzione SEC.</p></div>` : '') + `<div class="card"><div class="sechead"><h2 class="sec">Esercizio ${sel.fy}</h2><span class="note">${done}/${SECTIONS.length} sezioni</span></div>${chips}
     <p class="note">Fonte: ${esc(sel.label)}. ${sel.f ? `<a target="_blank" rel="noopener" href="${SEC.viewerUrl(co.cik, sel.f)}">Apri l'originale ↗</a>` : ''}</p>
-    ${aiOn ? `<div class="actions">${done < SECTIONS.length ? `<button class="btn" data-act="rep-year">Genera le sezioni mancanti del ${sel.fy}</button>` : ''}${yrs.length * SECTIONS.length - totalDone > 0 ? `<button class="btn light" data-act="rep-all">Genera per tutti gli anni (${yrs.length * SECTIONS.length - totalDone} sezioni)</button>` : ''}</div>
-      <p class="note">Ogni sezione è scritta dall'AI (${esc(PROVIDERS[cfg.provider].label)}${cfg.model ? ' · ' + esc(cfg.model) : ''}) leggendo solo il bilancio di quell'anno e traducendolo in italiano. Sotto ogni sezione puoi aprire il testo originale per verificare. Un esercizio richiede circa 5–8 chiamate; con i modelli economici costa pochi centesimi.</p>`
-    : '<p class="err">Per generare le sezioni scegli un fornitore di AI in Impostazioni → AI (se l’hai configurato in The Ledger, lo uso da lì).</p>'}</div>`;
+    <div class="bridge"><h3 class="cap3">Con il tuo abbonamento Claude o ChatGPT</h3>
+      <div class="actions"><button class="btn" data-act="br-prep" data-s="all">Prepara il ${sel.fy} per Claude o ChatGPT</button><button class="btn light" data-act="br-paste" data-s="all">Incolla la risposta</button></div>
+      <p class="note">L'app prepara istruzioni e testo del 10-K; tu li alleghi in Claude o ChatGPT e incolli qui la risposta, che viene divisa nelle ${SECTIONS.length} sezioni. Lingua delle sintesi: <strong>${getLang() === 'en' ? 'inglese' : 'italiano'}</strong> (si cambia in Impostazioni → AI).</p></div>
+    ${aiOn ? `<div class="bridge"><h3 class="cap3">In automatico (API ${esc(PROVIDERS[cfg.provider].label)})</h3><div class="actions">${done < SECTIONS.length ? `<button class="btn light" data-act="rep-year">Genera le sezioni mancanti del ${sel.fy}</button>` : ''}${yrs.length * SECTIONS.length - totalDone > 0 ? `<button class="btn light" data-act="rep-all">Genera per tutti gli anni (${yrs.length * SECTIONS.length - totalDone} sezioni)</button>` : ''}</div></div>` : ''}
+    <p class="note">Ogni sezione si basa solo sul bilancio di quell'anno. Sotto ogni sezione puoi leggere il testo originale.</p></div>`;
   const cards = SECTIONS.map((s) => {
     const x = rep.sections[s.id];
     const extra = s.id === 'extra' ? oneOffTable(c, sel.fy) : '';
-    return `<div class="card report"><div class="sechead"><h2 class="sec">${s.it}</h2>${aiOn ? `<button class="chip sm" data-act="rep-gen" data-s="${s.id}">${x ? 'Rigenera' : 'Genera'}</button>` : ''}</div>
+    return `<div class="card report"><div class="sechead"><h2 class="sec">${s.it}</h2><span class="chips"><button class="chip sm" data-act="br-prep" data-s="${s.id}">${x ? 'Rifai' : 'Prepara'} con abbonamento</button>${aiOn ? `<button class="chip sm" data-act="rep-gen" data-s="${s.id}">${x ? 'Rigenera' : 'Genera'} (API)</button>` : ''}</span></div>
       ${extra}
       ${x ? `<div class="md">${mdLite(x.md)}</div>
         ${x.more ? `<details class="readmore" ${app.openMore && app.openMore[`${sel.fy}:${s.id}`] ? 'open' : ''} data-more="${sel.fy}:${s.id}"><summary>Leggi di più</summary><div class="md">${mdLite(x.more)}</div><button class="linkbtn small" data-act="more-close" data-k="${sel.fy}:${s.id}">Chiudi l'approfondimento</button></details>` : `<p class="note">Questa sezione è stata generata con la versione precedente, senza approfondimento: tocca Rigenera per averlo.</p>`}
         <div class="repfoot"><span class="note">Scritto il ${dIt(x.at.slice(0, 10))} con ${esc(x.model)} · fonte: ${esc(x.src)}</span>
-          <span><button class="chip sm" data-act="rep-full" data-s="${s.id}">${x.full ? 'Leggi la traduzione integrale' : 'Traduzione integrale'}</button> <button class="chip sm" data-act="rep-src" data-s="${s.id}">Testo originale</button></span></div>`
-        : `<p class="note">${s.id === 'extra' ? 'Qui sotto il commento del bilancio sulle voci straordinarie: ' : ''}Non ancora generata.</p>`}</div>`;
+          <span>${x.full || aiOn ? `<button class="chip sm" data-act="rep-full" data-s="${s.id}">${x.full ? 'Leggi la traduzione integrale' : 'Traduzione integrale'}</button> ` : ''}<button class="chip sm" data-act="rep-src" data-s="${s.id}">Leggi l'originale</button></span></div>`
+        : `<p class="note">${s.id === 'extra' ? 'Qui sotto il commento del bilancio sulle voci straordinarie: ' : ''}Non ancora scritta. <button class="linkbtn small" data-act="rep-src" data-s="${s.id}">Leggi l'originale</button></p>`}</div>`;
   }).join('');
   return head + cards;
 }
@@ -868,8 +870,24 @@ async function genSections(co, list) {
 function sourceModal(co, fy, secId, doc) {
   const s = SECTIONS.find((x) => x.id === secId);
   const parts = doc ? sourceFor(doc, secId) : [];
-  return `<div class="mhead"><h2 class="sec">Testo originale · ${esc(s.it)} ${fy}</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
-    ${parts.length ? parts.map((p) => `<h3 class="cap3">${esc(p.name)}${p.cut ? ' (prima parte)' : ''}</h3><pre class="src">${esc(p.text.slice(0, 60000))}${p.text.length > 60000 ? '\n\n[…continua nel documento originale…]' : ''}</pre>`).join('') : '<p class="note">Il testo non è su questo dispositivo. Rigenera la sezione oppure prepara il documento nella scheda Documenti.</p>'}`;
+  const para = (t) => t.split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => (/^item\s+\d+[a-c]?\b/i.test(l) && l.length < 140 ? `<h4>${esc(l)}</h4>` : l.length < 90 && !/[.:;,]$/.test(l) && /^[A-Z0-9]/.test(l) ? `<p class="subh">${esc(l)}</p>` : `<p>${esc(l)}</p>`)).join('');
+  return `<div class="mhead"><h2 class="sec">${esc(s.it)} ${fy} · testo originale</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
+    ${parts.length ? `<p class="note">Testo del bilancio così come depositato. Per cercare una parola usa Cerca nella pagina del browser (⌘F su Mac; Condividi → Trova nella pagina su iPhone).</p>` + parts.map((p) => `<h3 class="cap3">${esc(p.name)}${p.retrieval ? '' : ''}</h3><div class="reader">${para(p.text)}</div>`).join('') : '<p class="note">Il testo non è ancora su questo dispositivo. Tocca "Prepara con abbonamento" (o Genera) una volta: l\'app lo scarica dalla SEC.</p>'}`;
+}
+
+function bridgeModal(co) {
+  const b = app.bridge;
+  const one = b.ids.length === 1 ? SECTIONS.find((x) => x.id === b.ids[0]).it : `${b.ids.length} sezioni`;
+  const kb = Math.round(b.chars / 1000);
+  return `<div class="mhead"><h2 class="sec">${esc(co.ticker)} ${b.fy} · ${esc(one)} con il tuo abbonamento</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
+    ${b.text ? `<ol class="steps">
+      <li><strong>Prendi il testo</strong> (circa ${kb.toLocaleString('it-IT')} mila caratteri, ~${Math.max(1, Math.round(b.chars / 3500))} pagine): <span class="chips"><button class="chip" data-act="br-file">Scarica il file</button><button class="chip" data-act="br-copy">Copia</button></span></li>
+      <li><strong>Apri una nuova chat</strong> e allega il file (o incolla il testo), poi invia: <span class="chips"><a class="chip" href="https://claude.ai/new" target="_blank" rel="noopener">Claude ↗</a><a class="chip" href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT ↗</a></span></li>
+      <li><strong>Copia la risposta</strong> (se si ferma con CONTINUA, scrivi "continua" e copia anche il seguito) e incollala qui sotto.</li></ol>
+      <p class="note">Consiglio: con testi così lunghi è meglio allegare il file che incollare. Claude li legge per intero; con ChatGPT usa un modello con contesto ampio.</p>` : '<p class="note">Incolla qui la risposta di Claude o ChatGPT per l\'esercizio scelto.</p>'}
+    <label class="field">Risposta di Claude o ChatGPT<textarea id="br-answer" rows="8" placeholder="Incolla qui tutta la risposta, compresi i separatori === SEZIONE: … ==="></textarea></label>
+    <label class="field">Con quale servizio?<select id="br-who"><option>Claude (abbonamento)</option><option>ChatGPT (abbonamento)</option><option>Altro</option></select></label>
+    <div class="actions"><button class="btn" data-act="br-save">Salva nelle sezioni</button><button class="btn light" data-act="close">Chiudi</button></div>`;
 }
 
 function fullModal(co, fy, secId, full) {
@@ -1005,6 +1023,8 @@ function settingsView() {
       <label class="field">Chiave API<input id="ai-k" type="password" value="${esc(own.key || '')}" placeholder="${ai.from === 'ledger' ? 'da The Ledger' : ''}"></label>
       <label class="field">Modello (facoltativo)<input id="ai-m" value="${esc(own.model || '')}" placeholder="${esc((PROVIDERS[own.provider || ai.provider] || {}).model || '')}"></label>
       <label class="field">Indirizzo (solo "compatibile OpenAI")<input id="ai-b" value="${esc(own.base || '')}"></label>
+      <label class="field">Lingua delle sintesi della relazione annuale<select data-ch="lang"><option value="it" ${getLang() === 'it' ? 'selected' : ''}>Italiano (tradotte dal bilancio)</option><option value="en" ${getLang() === 'en' ? 'selected' : ''}>Inglese (come il bilancio)</option></select></label>
+      <p class="note">La chiave API serve solo per generare in automatico. Senza chiave puoi usare il tuo abbonamento Claude o ChatGPT dalla scheda Relazione annuale.</p>
       <div class="actions"><button class="btn light" data-act="save-ai">Salva</button><button class="btn light" data-act="ai-test">Prova l'AI</button>${own.provider ? '<button class="btn light" data-act="reset-ai">Torna a The Ledger</button>' : ''}</div>
       ${!aiReady(ai) && ai.provider !== 'none' ? '<p class="err">Manca la chiave API del fornitore scelto: senza chiave l\'app non può generare nulla.</p>' : ''}
       ${app.aiTest ? `<p class="${app.aiTest.ok ? 'note' : 'err'}">${esc(app.aiTest.msg)}</p>` : ''}
@@ -1110,6 +1130,40 @@ async function onClick(e) {
         break;
       }
       case 'rep-full-redo': { const y = reportYears(co).find((x) => x.fy === (app.ui.repFy || {})[co.ticker]) || reportYears(co)[0]; const r2 = repOf(co, y.fy); if (r2.sections[el.dataset.s]) delete r2.sections[el.dataset.s].full; app.st.rep.set(`${co.ticker}:${y.fy}`, r2); closeModal(); el.dataset.act = 'rep-full'; await onClick({ target: el, preventDefault() {} }); break; }
+      case 'br-prep': case 'br-paste': {
+        const y = reportYears(co).find((x) => x.fy === (app.ui.repFy || {})[co.ticker]) || reportYears(co)[0];
+        const ids = el.dataset.s === 'all' ? SECTIONS.map((x) => x.id) : [el.dataset.s];
+        if (a === 'br-paste') { app.bridge = { fy: y.fy, ids, text: '', chars: 0, src: '' }; openModal(bridgeModal(co)); break; }
+        try {
+          const doc = await ensureDoc(co, y.id); doc.fy = y.fy; setBusy(null);
+          const prev = repOf(co, y.fy - 1).sections.risks;
+          const br = buildBridge(doc, co.name || co.ticker, ids, prev && prev.md);
+          app.bridge = { fy: y.fy, ids, ...br };
+          openModal(bridgeModal(co));
+        } catch (err) { setBusy(null); toast(err.message, 6000); }
+        break;
+      }
+      case 'br-copy': {
+        try { await navigator.clipboard.writeText(app.bridge.text); toast('Testo copiato: incollalo in una nuova chat'); }
+        catch { toast('Il browser non permette di copiare un testo così lungo: usa "Scarica il file"', 6000); }
+        break;
+      }
+      case 'br-file': X.download(`The Analyst ${co.ticker} ${app.bridge.fy} ${app.bridge.ids.length > 1 ? 'relazione' : app.bridge.ids[0]}.md`, new Blob([app.bridge.text], { type: 'text/markdown;charset=utf-8' })); break;
+      case 'br-save': {
+        const txt = document.getElementById('br-answer').value;
+        const got = parseBridge(txt, app.bridge.ids);
+        const ids = Object.keys(got).filter((k) => app.bridge.ids.includes(k) || app.bridge.ids.length > 1);
+        if (!ids.length) return toast('Non trovo le sezioni nella risposta: controlla che contenga le righe "=== SEZIONE: … ===" e "=== SINTESI ==="', 7000);
+        const rep = repOf(co, app.bridge.fy); const who = document.getElementById('br-who').value;
+        const y = reportYears(co).find((x) => x.fy === app.bridge.fy);
+        for (const k of ids) rep.sections = { ...rep.sections, [k]: { md: got[k].md, more: got[k].more, at: new Date().toISOString(), model: who, src: app.bridge.src || (y ? y.label : ''), lang: getLang() } };
+        rep.src = y ? y.label : rep.src;
+        app.st.rep.set(`${co.ticker}:${app.bridge.fy}`, rep); await app.store.put(`rep:${co.ticker}:${app.bridge.fy}`, rep); scheduleSync();
+        const missing = app.bridge.ids.filter((k) => !got[k]).map((k) => SECTIONS.find((x) => x.id === k).it);
+        app.bridge = null; closeModal();
+        toast(`Salvate ${ids.length} sezioni${missing.length ? ` · mancano: ${missing.join(', ')}` : ''}`, 6000);
+        break;
+      }
       case 'rep-src': { const fy = (reportYears(co).find((y) => y.fy === (app.ui.repFy || {})[co.ticker]) || reportYears(co)[0]); const d = await app.store.getKV(`doc:${co.ticker}:${fy.id}`); openModal(sourceModal(co, fy.fy, el.dataset.s, d)); break; }
       case 'snap': { const c = ctx(co); if (!c.iv || !ok(c.iv.weighted)) return toast('Completa prima la valutazione (owner earnings e tasso)'); co.snapshots = [...(co.snapshots || []), snapshotOf(c)]; await saveCo(co); toast('Valutazione salvata'); render(); break; }
       case 'snap-del': if (confirm('Eliminare questa valutazione salvata?')) { co.snapshots = (co.snapshots || []).filter((s) => s.id !== el.dataset.id); await saveCo(co); render(); } break;
@@ -1217,6 +1271,7 @@ async function onChange(e) {
         const r = await app.store.importBackup(data); await reload(); scheduleSync(); toast(`Importazione completata: ${r.added} elementi nuovi, ${r.merged} uniti a quelli esistenti`, 5000); render(); break;
       }
       case 'cmp-m': app.ui.cmpM = el.value; saveUI(); render(); break;
+      case 'lang': setLang(el.value); toast(el.value === 'en' ? 'Le nuove sintesi saranno in inglese' : 'Le nuove sintesi saranno in italiano'); render(); break;
       default: break;
     }
   } catch (err) { console.error(err); setBusy(null); toast(err.message || String(err), 6000); }

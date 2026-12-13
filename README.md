@@ -58,6 +58,10 @@ AI: usa il fornitore e la chiave di The Ledger, oppure altri scelti in Impostazi
 - **Valore intrinseco**: identico al foglio. Owner earnings di partenza: la media del periodo, l'ultimo anno oppure un valore a mano. Tasso: Treasury 30 anni, Ke o altro. I risultati di Lennar e NYT tornano con quelli dei fogli.
 - I valori che inserisci o incolli (con il punto blu) non vengono sovrascritti dagli aggiornamenti SEC. I valori in corsivo sono calcolati dall'app.
 
+## Relazione annuale con il tuo abbonamento Claude o ChatGPT
+
+Non serve una chiave API. In **Relazione annuale** premi "Prepara il … per Claude o ChatGPT": l'app crea un file con le istruzioni e le parti del 10-K. Allegalo in una nuova chat di Claude o ChatGPT, invia, copia la risposta e incollala con "Incolla la risposta": l'app la divide da sola nelle sezioni. Si può fare per tutto l'esercizio o per una sezione alla volta. La lingua delle sintesi (italiano o inglese) si sceglie in Impostazioni → AI. Il testo originale si legge sempre con "Leggi l'originale".
+
 ## Relazione annuale: come funziona
 
 L'app scarica il testo del 10-K di ogni anno e ne ricava le parti giuste: Item 1 per modello di business e strategia, Item 1A per i rischi, Item 7 per le note del management, Item 7 e le note al bilancio per le voci straordinarie. Le manda al fornitore di AI che hai scelto, con istruzioni precise: usare solo quel testo, tradurre in modo fedele, riportare le cifre senza arrotondarle, lasciare il termine inglese tra parentesi quando serve e scrivere "il bilancio non lo indica" quando un'informazione manca. Ogni sezione ha tre livelli di lettura:

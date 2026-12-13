@@ -27,7 +27,12 @@ const KEYWORDS = {
 };
 const EXTRA_KEYS_8 = ['impairment', 'restructuring', 'gain', 'loss on', 'litigation', 'settlement', 'discontinued', 'write-down', 'write-off', 'acquisition-related', 'divestiture', 'unusual', 'nonrecurring'];
 
-const LIMIT = 140000;   // caratteri per chiamata (circa 35.000 token)
+const LIMIT = 140000;
+
+// Lingua delle sintesi: 'it' (tradotte) oppure 'en' (in inglese, come il bilancio).
+export const getLang = () => { try { return localStorage.getItem('ta.lang') || 'it'; } catch { return 'it'; } };
+export const setLang = (l) => { try { localStorage.setItem('ta.lang', l); } catch {} };
+const langNote = (l) => (l === 'en' ? `\nIMPORTANTE: scrivi tutto il testo in INGLESE, senza tradurre, usando i termini esatti del bilancio. Mantieni la struttura e i separatori richiesti; i sottotitoli scrivili in inglese.` : '');   // caratteri per chiamata (circa 35.000 token)
 
 const SYSTEM = (co, label, fy) => `Sei un analista finanziario e un traduttore professionista dall'inglese all'italiano, esperto di bilanci (US GAAP e IFRS).
 Lavori SOLO sul testo del ${label} dell'esercizio ${fy} di ${co} che ti viene fornito.
@@ -155,7 +160,7 @@ export async function generateSection(cfg, sectionId, doc, company, prevRisks, o
   const parts = sourceFor(doc, sectionId);
   if (!parts.length) throw new Error('Nel documento non trovo il testo per questa sezione.');
   const label = doc.form ? `bilancio annuale (${doc.form})` : 'bilancio annuale';
-  const system = SYSTEM(company, label, doc.fy);
+  const system = SYSTEM(company, label, doc.fy) + langNote(getLang());
   const task = TASKS[sectionId](sectionId === 'risks' ? titlesOf(prevRisks) : null);
   const full = parts.map((p) => `===== ${p.name} =====\n${p.text}`).join('\n\n');
   let md;
@@ -181,6 +186,7 @@ export async function generateSection(cfg, sectionId, doc, company, prevRisks, o
     model: `${cfg.provider}${cfg.model ? ' · ' + cfg.model : ''}`,
     src: parts.map((p) => p.name + (p.cut ? ' (in parte)' : '')).join(', '),
     chars: full.length,
+    lang: getLang(),
   };
 }
 
@@ -216,4 +222,66 @@ export function fullPieces(doc, sectionId) {
   const parts = sourceFor(doc, sectionId);
   const main = sectionId === 'strategy' || sectionId === 'extra' ? parts.slice(0, 1) : parts;
   return Math.ceil(main.reduce((a, p) => a + p.text.length, 0) / 9000);
+}
+
+// ---------------- "Ponte" verso l'abbonamento Claude o ChatGPT ----------------
+/**
+ * Prepara un unico testo (istruzioni + parti del 10-K) da incollare o allegare in Claude o ChatGPT.
+ * sectionIds: sezioni da scrivere. Restituisce { text, chars, src }.
+ */
+export function buildBridge(doc, company, sectionIds, prevRisks) {
+  const lang = getLang();
+  const label = doc.form ? `bilancio annuale (${doc.form})` : 'bilancio annuale';
+  // Parti del bilancio senza doppioni: per ogni parte tiene la versione più lunga richiesta.
+  const byName = new Map();
+  for (const id of sectionIds) for (const p of sourceFor(doc, id)) {
+    const cur = byName.get(p.name);
+    if (!cur || p.text.length > cur.text.length) byName.set(p.name, p);
+  }
+  const parts = [...byName.values()];
+  const secs = SECTIONS.filter((x) => sectionIds.includes(x.id));
+  const tasks = secs.map((x) => `--- ${x.id} (${x.it}) ---\n${TASKS[x.id](x.id === 'risks' ? titlesOf(prevRisks) : null)}`).join('\n\n');
+  const text = `# Istruzioni per l'analisi del bilancio ${doc.fy} di ${company}
+
+${SYSTEM(company, label, doc.fy)}${langNote(lang)}
+
+## Cosa devi scrivere
+${secs.length > 1 ? `Scrivi ${secs.length} sezioni, una dopo l'altra, nell'ordine: ${secs.map((x) => `${x.id} (${x.it})`).join(', ')}.` : `Scrivi la sezione ${secs[0].id} (${secs[0].it}).`}
+Ogni sezione deve iniziare con una riga che contiene SOLO il suo codice, così:
+=== SEZIONE: ${secs[0].id} ===
+e dentro ogni sezione usa i separatori === SINTESI === e === APPROFONDIMENTO === come indicato sotto.
+Se la risposta è troppo lunga per un solo messaggio, fermati alla fine di una sezione e scrivi CONTINUA: ti chiederò di proseguire con la sezione successiva.
+
+## Istruzioni per ogni sezione
+${tasks}
+
+# Testo del bilancio (${doc.form || 'relazione annuale'} ${doc.fy})
+
+${parts.map((p) => `===== ${p.name}${p.cut ? ' (prima parte)' : ''} =====\n${p.text}`).join('\n\n')}
+`;
+  return { text, chars: text.length, src: parts.map((p) => p.name + (p.cut ? ' (in parte)' : '')).join(', '), lang };
+}
+
+/** Legge la risposta incollata e la divide nelle sezioni. sectionIds: sezioni attese (se è una sola, i codici non servono). */
+export function parseBridge(answer, sectionIds) {
+  const clean = String(answer || '').replace(/^\s*CONTINUA\s*$/gim, '').replace(/\r/g, '');
+  const re = /^\s*(?:#+\s*)?=+\s*SEZIONE\s*:\s*([a-z]+)\s*=+\s*$/gim;
+  const marks = []; let m;
+  while ((m = re.exec(clean))) marks.push({ id: m[1].toLowerCase(), start: m.index, end: re.lastIndex });
+  const out = {};
+  if (!marks.length) {
+    if (sectionIds.length === 1) { const t = splitTwo(clean); if (t.md) out[sectionIds[0]] = t; }
+    return out;
+  }
+  marks.forEach((mk, i) => {
+    if (!SECTIONS.some((x) => x.id === mk.id)) return;
+    const body = clean.slice(mk.end, i + 1 < marks.length ? marks[i + 1].start : clean.length);
+    const t = splitTwo(body);
+    if (t.md || t.more) {
+      // Se la stessa sezione arriva in due messaggi (dopo CONTINUA), si uniscono.
+      if (out[mk.id]) out[mk.id] = { md: out[mk.id].md || t.md, more: [out[mk.id].more, t.more].filter(Boolean).join('\n\n') };
+      else out[mk.id] = t;
+    }
+  });
+  return out;
 }
