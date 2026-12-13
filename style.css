@@ -501,3 +501,4 @@ details.readmore > .md { margin-top: 8px; }
 .repfoot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line2); }
 .repfoot .note { margin: 0; }
 .md.full { font-family: var(--serif); font-size: 16px; line-height: 1.55; }
+.card.connect { border-left: 4px solid var(--blue); }

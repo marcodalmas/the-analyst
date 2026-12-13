@@ -13,7 +13,7 @@ import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
 import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces } from './report.js';
 import * as X from './export.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -179,7 +179,7 @@ function homeView() {
   }).join('');
   return hero(`<div class="top"><span class="brand">The Analyst</span><a class="iconbtn" href="#/add" aria-label="Aggiungi titolo">${I.plus}</a></div>
       <div class="lbl">Titoli in analisi</div><div class="big">${cos.length}</div>`) +
-    `<div class="pad wrap">${cos.length ? `<div class="tbl list-co">${rows}</div>` : `<div class="card"><h2 class="sec">Inizia da un titolo</h2>
+    `<div class="pad wrap">${app.sync.loggedIn ? '' : connectCard('Collega il database di The Ledger: serve per sincronizzare Mac e iPhone e per scaricare i bilanci dalla SEC. Lo fai una volta sola su ogni dispositivo.')}${cos.length ? `<div class="tbl list-co">${rows}</div>` : `<div class="card"><h2 class="sec">Inizia da un titolo</h2>
       <p class="note">Aggiungi un'azienda: per le società americane l'app scarica dalla SEC i bilanci annuali dal 2009 circa. Per le altre puoi incollare le tabelle o caricare la relazione annuale in PDF. In Impostazioni → Backup puoi importare il file con Lennar e New York Times preparato dai tuoi fogli Numbers.</p>
       <div class="sp"></div><a class="btn" href="#/add">Aggiungi un titolo</a></div>`}
       ${cos.length ? `<div class="sp"></div><a class="btn light block" href="#/add">${I.plus} Aggiungi un titolo</a>` : ''}</div>`;
@@ -188,14 +188,22 @@ function homeView() {
 // ---------------- Aggiunta ----------------
 function addView() {
   const can = app.sync.loggedIn;
-  return hero(`<a class="back" href="#/">${I.back} Titoli</a><h1>Aggiungi un titolo</h1>`) + `<div class="pad wrap"><div class="card stack">
-    <label class="field">Ticker<input id="add-t" autocapitalize="characters" autocomplete="off" placeholder="es. LEN" autofocus></label>
-    ${can ? '<button class="btn block" data-act="add-sec">Cerca alla SEC e scarica i bilanci</button>' : `<p class="note">Per scaricare i bilanci dalla SEC serve il collegamento a Supabase (Impostazioni → Database). Intanto puoi creare il titolo e incollare i dati.</p>`}
-    <details><summary class="lbl">Società non americana o senza dati SEC</summary><div class="stack" style="margin-top:10px">
+  return hero(`<a class="back" href="#/">${I.back} Titoli</a><h1>Aggiungi un titolo</h1>`) + `<div class="pad wrap">
+    ${can ? '' : connectCard('Per scaricare i bilanci dalla SEC collega prima il database. Senza collegamento puoi comunque creare il titolo qui sotto e incollare i dati a mano.')}
+    <div class="card stack"><h2 class="sec">Dalla SEC (società americane)</h2>
+    <label class="field">Ticker<input id="add-t" autocapitalize="characters" autocomplete="off" enterkeyhint="search" placeholder="es. LEN" ${can ? 'autofocus' : ''}></label>
+    ${can ? '<button class="btn block" data-act="add-sec">Cerca alla SEC e scarica i bilanci</button>' : '<a class="btn block" href="#/impostazioni">Collega il database per usare la SEC</a>'}</div>
+    <div class="card stack"><h2 class="sec">A mano (società non americane o senza dati SEC)</h2>
+      <label class="field">Ticker<input id="add-t2" autocapitalize="characters" autocomplete="off" placeholder="es. RACE"></label>
       <label class="field">Nome<input id="add-n" placeholder="Nome dell'azienda"></label>
       <label class="field">Valuta di bilancio<input id="add-c" value="USD" maxlength="3" autocapitalize="characters"></label>
-      <button class="btn light block" data-act="add-manual">Crea e inserisci i dati a mano</button></div></details>
-  </div></div>`;
+      <button class="btn light block" data-act="add-manual">Crea il titolo e inserisci i dati</button>
+      <p class="note">Poi potrai incollare le tabelle dei bilanci o caricare la relazione annuale in PDF.</p></div>
+  </div>`;
+}
+
+function connectCard(text) {
+  return `<div class="card connect"><h2 class="sec">Collega il database</h2><p class="note">${esc(text)}</p><a class="btn" href="#/impostazioni">Vai a Impostazioni → Database</a></div>`;
 }
 
 async function addFromSec() {
@@ -977,8 +985,9 @@ function settingsView() {
   return hero(`<div class="top"><span class="brand">Impostazioni</span></div>`) + `<div class="pad wrap"><div class="grid2">
     <div class="card stack"><h2 class="sec">Database (Supabase)</h2>
       <p class="note">Lo stesso progetto di The Ledger: serve per sincronizzare iPhone e Mac e per scaricare i dati dalla SEC.</p>
+      ${!s.cfg.url || !s.cfg.key ? `<p class="note"><strong>Dove trovare indirizzo e chiave:</strong> il modo più semplice è aprire The Ledger → impostazioni del database e copiare "URL del progetto" e "Chiave pubblica". In alternativa, nel sito di Supabase: progetto di The Ledger → Project Settings (l'ingranaggio) → API Keys / Data API, con "Project URL" e la chiave "publishable" (o "anon public"). Email e password sono quelle con cui accedi a The Ledger.</p>` : ''}
       <label class="field">Indirizzo del progetto<input id="s-url" value="${esc(s.cfg.url || '')}" placeholder="https://xxxx.supabase.co"></label>
-      <label class="field">Chiave pubblica (anon)<input id="s-key" value="${esc(s.cfg.key || '')}"></label>
+      <label class="field">Chiave pubblica (anon / publishable)<input id="s-key" value="${esc(s.cfg.key || '')}"></label>
       ${s.loggedIn ? `<p class="note">Accesso come <strong>${esc(s.cfg.session.email || '')}</strong>${s.cfg.lastSync ? ` · ultima sincronizzazione ${new Date(s.cfg.lastSync).toLocaleString('it-IT')}` : ''}</p>
         <div class="actions"><button class="btn" data-act="sync">Sincronizza ora</button><button class="btn light" data-act="logout">Esci</button></div>`
       : `<label class="field">Email<input id="s-email" type="email" autocomplete="username" value="${esc(s.cfg.email || '')}"></label><label class="field">Password del database<input id="s-pw" type="password" autocomplete="current-password"></label>
@@ -1019,7 +1028,7 @@ async function onClick(e) {
       case 'close': app.paste = null; closeModal(); break;
       case 'add-sec': await addFromSec(); break;
       case 'add-manual': {
-        const t = (document.getElementById('add-t').value || '').trim().toUpperCase();
+        const t = ((document.getElementById('add-t2') || {}).value || (document.getElementById('add-t') || {}).value || '').trim().toUpperCase();
         if (!t) return toast('Scrivi il ticker');
         if (!app.st.co.get(t)) await saveCo({ ticker: t, name: document.getElementById('add-n').value.trim() || t, cur: (document.getElementById('add-c').value || 'USD').toUpperCase(), years: {}, created: Date.now() });
         location.hash = '#/c/' + t; break;
@@ -1125,6 +1134,7 @@ async function onClick(e) {
       case 'cmp-n': app.ui.cmpN = +el.dataset.v; saveUI(); render(); break;
       case 'cmp-norm': app.ui.cmpNorm = !app.ui.cmpNorm; saveUI(); render(); break;
       case 'login': {
+        if (!document.getElementById('s-url').value.trim() || !document.getElementById('s-key').value.trim()) return toast('Inserisci prima indirizzo del progetto e chiave pubblica (vedi la nota qui sopra)', 6000);
         app.sync.setServer(document.getElementById('s-url').value, document.getElementById('s-key').value);
         await app.sync.signIn(document.getElementById('s-email').value.trim(), document.getElementById('s-pw').value);
         toast('Accesso effettuato'); render(); await runSync(false); break;
@@ -1200,6 +1210,13 @@ async function onChange(e) {
     }
   } catch (err) { console.error(err); setBusy(null); toast(err.message || String(err), 6000); }
 }
+
+root.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'add-t' && app.sync.loggedIn) { e.preventDefault(); addFromSec(); }
+  if (e.target.id === 'add-t2' || e.target.id === 'add-n') { e.preventDefault(); const b = root.querySelector('[data-act=add-manual]'); if (b) b.click(); }
+  if (e.target.id === 's-pw') { e.preventDefault(); const b = root.querySelector('[data-act=login]'); if (b) b.click(); }
+});
 
 let pasteT = null;
 function onInput(e) {
