@@ -92,6 +92,15 @@ export class Sync {
     return { pulled, pushed };
   }
 
+  // Parametri dell'archivio di The Ledger sullo stesso database: servono a usare la stessa password.
+  async ledgerMeta() {
+    const token = await this.token();
+    const r = await fetch(`${this.cfg.url}/rest/v1/records?id=eq.__meta&select=ct`, { headers: { apikey: this.cfg.key, Authorization: `Bearer ${token}` } });
+    if (!r.ok) return null;
+    const rows = await r.json().catch(() => null);
+    return rows && rows[0] ? JSON.parse(rows[0].ct) : null;
+  }
+
   // ---- Funzione "sec" su Supabase ----
   /** Verifica della funzione: restituisce { ok, msg } con l'indirizzo chiamato e la risposta. */
   async secCheck() {

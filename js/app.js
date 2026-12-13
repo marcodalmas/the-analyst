@@ -10,10 +10,11 @@ import * as SEC from './sec.js';
 import * as M from './market.js';
 import { PROVIDERS, loadAIConfig, saveAIConfig, aiReady, ask, search, pdfToChunks, testAI } from './ai.js';
 import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
-import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces, buildBridge, parseBridge, getLang, setLang, parseHeader, readAnswerFile } from './report.js';
+import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces, buildBridge, parseBridge, getLang, setLang, parseHeader, readAnswerFile, buildBridgeMulti, splitByHeader } from './report.js';
+import * as L from './lock.js';
 import * as X from './export.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -30,7 +31,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const dIt = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
 
 const loadUI = () => { try { return JSON.parse(localStorage.getItem('ta.ui')) || {}; } catch { return {}; } };
-const app = { store: null, sync: new Sync(), st: { co: new Map(), ar: new Map(), cfg: {} }, ui: loadUI(), modal: null, busy: null, ask: {} };
+const app = { store: null, sync: new Sync(), st: { co: new Map(), ar: new Map(), cfg: {} }, ui: loadUI(), modal: null, busy: null, ask: {}, locked: true };
 const saveUI = () => localStorage.setItem('ta.ui', JSON.stringify(app.ui));
 
 // ---------------- Icone ----------------
@@ -52,10 +53,17 @@ async function boot() {
   root.addEventListener('change', onChange);
   root.addEventListener('input', onInput);
   root.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.more) { app.openMore ||= {}; if (d.open) app.openMore[d.dataset.more] = true; else delete app.openMore[d.dataset.more]; } }, true);
+  app.ledgerMeta = await L.readLedgerMeta();
+  if (!app.ledgerMeta && app.sync.loggedIn) { try { app.ledgerMeta = await app.sync.ledgerMeta(); } catch {} }
   render(true);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (app.sync.loggedIn) runSync(true);
+  // Blocco automatico dopo 5 minuti in background.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) app.hiddenAt = Date.now();
+    else if (!app.locked && app.hiddenAt && Date.now() - app.hiddenAt > 5 * 60000) { app.locked = true; app.modal = null; render(true); }
+  });
 }
+function afterUnlock() { app.locked = false; app.gateErr = null; render(true); if (app.sync.loggedIn) runSync(true); }
 async function reload() { app.st = await app.store.loadState(); }
 
 let toastT = null;
@@ -138,6 +146,7 @@ function render(resetScroll = false) {
   const r = route();
   const key = r.name + '/' + (r.ticker || '') + '/' + r.tab;
   const y = window.scrollY;
+  if (app.locked) { root.innerHTML = gateView(); const f = root.querySelector('[autofocus]'); if (f) f.focus(); return; }
   let body;
   try {
     if (r.name === 'c' && app.st.co.get(r.ticker)) body = companyView(app.st.co.get(r.ticker), r.tab);
@@ -164,6 +173,42 @@ function openModal(html) { app.modal = html; render(); }
 function closeModal() { app.modal = null; render(); }
 
 const hero = (inner) => `<header class="hero"><div class="wrap">${inner}</div></header>`;
+
+// ---------------- Accesso con password e Face ID ----------------
+function gateView() {
+  const v = L.getVault(); const pk = L.getPasskey();
+  const err = app.gateErr ? `<p class="err">${esc(app.gateErr)}</p>` : '';
+  if (v) return `<div class="gate"><h1>The Analyst</h1><p class="note">App bloccata.</p><div class="card stack">
+    ${pk && L.passkeySupported() ? '<button class="btn block" data-act="g-face">Sblocca con Face ID / Touch ID</button>' : ''}
+    <label class="field">Password${v.src === 'ledger' ? ' (la stessa di The Ledger)' : ''}<input type="password" id="g-pw" autocomplete="current-password" ${pk ? '' : 'autofocus'}></label>
+    <button class="btn ${pk ? 'light ' : ''}block" data-act="g-unlock">Sblocca</button>${err}</div></div>`;
+  const lm = app.ledgerMeta;
+  return `<div class="gate"><h1>The Analyst</h1><p class="note">Scegli la password per entrare nell'app.</p>
+    ${lm ? `<div class="card stack"><div class="lbl">Usa la password di The Ledger</div>
+      <p class="note">Ho trovato The Ledger: userai la stessa password per entrambe le app.</p>
+      <label class="field">Password di The Ledger<input type="password" id="g-pw" autocomplete="current-password" autofocus></label>
+      <button class="btn block" data-act="g-ledger">Entra</button>${err}</div>`
+    : `<div class="card stack"><div class="lbl">Usa la password di The Ledger</div>
+      <p class="note">Collega il database di The Ledger (i dati sono nelle impostazioni del database di The Ledger): poi userai la sua password.</p>
+      <label class="field">URL del progetto<input id="g-url" value="${esc(app.sync.cfg.url || '')}" placeholder="https://xxxx.supabase.co"></label>
+      <label class="field">Chiave pubblica<input id="g-key" value="${esc(app.sync.cfg.key || '')}"></label>
+      <label class="field">Email<input id="g-email" type="email" autocomplete="username" value="${esc(app.sync.cfg.email || '')}"></label>
+      <label class="field">Password del database<input id="g-dbpw" type="password"></label>
+      <button class="btn block" data-act="g-db">Collega e continua</button>${err}</div>`}
+    <div class="sp"></div><div class="card stack"><div class="lbl">Oppure una password solo per The Analyst</div>
+      <label class="field">Nuova password (almeno 8 caratteri)<input type="password" id="g-new" autocomplete="new-password"></label>
+      <button class="btn light block" data-act="g-create">Crea password</button></div></div>`;
+}
+
+function securityCard() {
+  const v = L.getVault(); const pk = L.getPasskey();
+  return `<div class="card stack"><h2 class="sec">Sicurezza e aggiornamenti</h2>
+    <p class="note">${v && v.src === 'ledger' ? 'Entri con la password di The Ledger.' : 'Entri con una password solo di The Analyst.'} L'app si blocca da sola dopo 5 minuti in background.</p>
+    ${L.passkeySupported() ? (pk ? '<p class="note">Face ID / Touch ID attivo su questo dispositivo.</p><button class="btn light block" data-act="pk-off">Disattiva Face ID / Touch ID</button>' : '<button class="btn light block" data-act="pk-on">Attiva Face ID / Touch ID su questo dispositivo</button>') : '<p class="note">Face ID / Touch ID non disponibile in questo browser.</p>'}
+    <button class="btn light block" data-act="lock-now">Blocca ora</button>
+    <button class="btn light block" data-act="check-update">Cerca aggiornamenti</button>
+    <p class="note">The Analyst ${VERSION}</p></div>`;
+}
 
 // ---------------- Elenco titoli ----------------
 function homeView() {
@@ -791,6 +836,7 @@ function reportView(c) {
     <p class="note">Fonte: ${esc(sel.label)}. ${sel.f ? `<a target="_blank" rel="noopener" href="${SEC.viewerUrl(co.cik, sel.f)}">Apri l'originale ↗</a>` : ''}</p>
     <div class="bridge"><h3 class="cap3">Con il tuo abbonamento Claude o ChatGPT</h3>
       <div class="actions"><button class="btn" data-act="br-prep" data-s="all">Prepara il file del ${sel.fy}</button><label class="btn light">Importa i file di risposta<input type="file" multiple accept=".md,.markdown,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" data-ch="br-import" hidden></label><button class="btn light" data-act="br-paste" data-s="all">Incolla il testo</button></div>
+      <div class="actions"><label class="field inline">Più anni per file<select id="br-n">${[2, 3, 4, 5].map((k) => `<option ${k === (app.packs ? app.packs.n : 3) ? 'selected' : ''}>${k}</option>`).join('')}</select></label><button class="btn light" data-act="br-multi">Prepara i file per tutti gli anni</button></div>
       <p class="note">1) Scarica il file e allegalo in una nuova chat di Claude o ChatGPT. 2) Ti restituiscono un file "…-relazione.md". 3) Importalo qui: puoi importare più anni (e più titoli) insieme, l'app riconosce da sola titolo ed esercizio. Lingua delle sintesi: <strong>${getLang() === 'en' ? 'inglese' : 'italiano'}</strong> (si cambia in Impostazioni → AI).</p></div>
     ${aiOn ? `<div class="bridge"><h3 class="cap3">In automatico (API ${esc(PROVIDERS[cfg.provider].label)})</h3><div class="actions">${done < SECTIONS.length ? `<button class="btn light" data-act="rep-year">Genera le sezioni mancanti del ${sel.fy}</button>` : ''}${yrs.length * SECTIONS.length - totalDone > 0 ? `<button class="btn light" data-act="rep-all">Genera per tutti gli anni (${yrs.length * SECTIONS.length - totalDone} sezioni)</button>` : ''}</div></div>` : ''}
     <p class="note">Ogni sezione si basa solo sul bilancio di quell'anno. Sotto ogni sezione puoi leggere il testo originale.</p></div>`;
@@ -873,6 +919,44 @@ function sourceModal(co, fy, secId, doc) {
   const para = (t) => t.split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => (/^item\s+\d+[a-c]?\b/i.test(l) && l.length < 140 ? `<h4>${esc(l)}</h4>` : l.length < 90 && !/[.:;,]$/.test(l) && /^[A-Z0-9]/.test(l) ? `<p class="subh">${esc(l)}</p>` : `<p>${esc(l)}</p>`)).join('');
   return `<div class="mhead"><h2 class="sec">${esc(s.it)} ${fy} · testo originale</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
     ${parts.length ? `<p class="note">Testo del bilancio così come depositato. Per cercare una parola usa Cerca nella pagina del browser (⌘F su Mac; Condividi → Trova nella pagina su iPhone).</p>` + parts.map((p) => `<h3 class="cap3">${esc(p.name)}${p.retrieval ? '' : ''}</h3><div class="reader">${para(p.text)}</div>`).join('') : '<p class="note">Il testo non è ancora su questo dispositivo. Tocca "Prepara con abbonamento" (o Genera) una volta: l\'app lo scarica dalla SEC.</p>'}`;
+}
+
+function packsModal(co) {
+  const P = app.packs;
+  return `<div class="mhead"><h2 class="sec">${esc(co.ticker)} · file con più esercizi</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
+    <ol class="steps"><li><strong>Scarica un file</strong> (${P.n} esercizi ciascuno; la prima volta l'app scarica i 10-K dalla SEC, ci vuole qualche secondo).</li>
+      <li><strong>Allegalo in una nuova chat</strong> di <a href="https://claude.ai/new" target="_blank" rel="noopener">Claude ↗</a> o <a href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT ↗</a> e invia. Lavorerà un esercizio alla volta: a ogni CONTINUA rispondi "continua".</li>
+      <li><strong>Scarica i file "${esc(co.ticker)}-ANNO-relazione.md"</strong> che ti restituisce e importali tutti insieme <label class="chip">qui<input type="file" multiple accept=".md,.markdown,.txt,.docx" data-ch="br-import" hidden></label>. Se invece hai copiato il testo delle risposte, incollalo con "Incolla il testo": l'app riconosce gli esercizi.</li></ol>
+    <div class="list">${P.items.map((p, i) => `<div class="row"><div class="w"><div class="t1">Esercizi ${p.years.map((y) => y.fy).join(', ')}</div><div class="t2">${p.done ? `scaricato · ${Math.round((p.chars || 0) / 1000).toLocaleString('it-IT')} mila caratteri` : 'da scaricare'}</div></div><button class="chip" data-act="pack-dl" data-i="${i}">${p.done ? 'Scarica di nuovo' : 'Scarica'}</button></div>`).join('')}</div>
+    <p class="note">Con molti esercizi per file la chat potrebbe non leggerli tutti per intero: 3 è un buon compromesso. Ogni esercizio porta Business, Risk Factors, MD&A e le note sulle voci straordinarie, accorciati se molto lunghi.</p>`;
+}
+
+// Importa una risposta (file o testo) che può contenere uno o più esercizi, anche di titoli diversi.
+async function importAnswer(txt, name, co) {
+  const done = [], skipped = [];
+  let parts = splitByHeader(txt);
+  if (!parts.length) {
+    if (co && app.bridge) parts = [{ ticker: co.ticker, fy: app.bridge.fy, text: txt, ids: app.bridge.ids }];
+    else { skipped.push(`${name} (manca la riga "=== THE ANALYST · TITOLO · ANNO ===")`); return { done, skipped }; }
+  }
+  for (const pt of parts) {
+    const target = app.st.co.get(pt.ticker);
+    if (!target) { skipped.push(`${name}: ${pt.ticker} ${pt.fy} (titolo non presente nell'app)`); continue; }
+    const got = parseBridge(pt.text, pt.ids || SECTIONS.map((x) => x.id));
+    const ids = Object.keys(got);
+    if (!ids.length) { skipped.push(`${name}: ${pt.ticker} ${pt.fy} (nessuna sezione trovata)`); continue; }
+    const rep = repOf(target, pt.fy);
+    const y = reportYears(target).find((x) => x.fy === pt.fy);
+    for (const k of ids) {
+      const prevSec = rep.sections[k];
+      // Se un esercizio arriva in due pezzi, l'approfondimento si unisce invece di sostituirsi.
+      const merged = prevSec && prevSec.model === 'Abbonamento (file importato)' && prevSec.at && Date.now() - Date.parse(prevSec.at) < 3600000 && !got[k].md ? { ...prevSec, more: [prevSec.more, got[k].more].filter(Boolean).join('\n\n') } : null;
+      rep.sections = { ...rep.sections, [k]: merged || { md: got[k].md, more: got[k].more, at: new Date().toISOString(), model: 'Abbonamento (file importato)', src: y ? y.label : name, lang: getLang() } };
+    }
+    app.st.rep.set(`${target.ticker}:${pt.fy}`, rep); await app.store.put(`rep:${target.ticker}:${pt.fy}`, rep);
+    done.push(`${target.ticker} ${pt.fy}: ${ids.length} sezioni`);
+  }
+  return { done, skipped };
 }
 
 function bridgeModal(co) {
@@ -1001,7 +1085,7 @@ function compareView() {
 // ---------------- Impostazioni ----------------
 function settingsView() {
   const s = app.sync; const k = M.keys(); const ai = loadAIConfig(); const own = (() => { try { return JSON.parse(localStorage.getItem('ta.ai')) || {}; } catch { return {}; } })();
-  return hero(`<div class="top"><span class="brand">Impostazioni</span></div>`) + `<div class="pad wrap"><div class="grid2">
+  return hero(`<div class="top"><span class="brand">Impostazioni</span></div>`) + `<div class="pad wrap"><div class="grid2">${securityCard()}
     <div class="card stack"><h2 class="sec">Database (Supabase)</h2>
       <p class="note">Lo stesso progetto di The Ledger: serve per sincronizzare iPhone e Mac e per scaricare i dati dalla SEC.</p>
       ${!s.cfg.url || !s.cfg.key ? `<p class="note"><strong>Dove trovare indirizzo e chiave:</strong> il modo più semplice è aprire The Ledger → impostazioni del database e copiare "URL del progetto" e "Chiave pubblica". In alternativa, nel sito di Supabase: progetto di The Ledger → Project Settings (l'ingranaggio) → API Keys / Data API, con "Project URL" e la chiave "publishable" (o "anon public"). Email e password sono quelle con cui accedi a The Ledger.</p>` : ''}
@@ -1099,6 +1183,75 @@ async function onClick(e) {
         app.arHtml = { file, p: p || { title: 'Report non leggibile', cols: [], rows: [] } }; if (app.modal) openModal(filingModal(co, acc));
         break;
       }
+      case 'g-unlock': {
+        const pw = document.getElementById('g-pw').value; const v = L.getVault();
+        if (await L.checkPassword(v, pw)) return afterUnlock();
+        if (v.src === 'ledger') {
+          // Password di The Ledger cambiata: si allinea ai parametri nuovi.
+          let lm = await L.readLedgerMeta();
+          if ((!lm || lm.salt === v.salt) && app.sync.loggedIn) { try { lm = await app.sync.ledgerMeta(); } catch {} }
+          if (lm && lm.salt !== v.salt && (await L.checkPassword(lm, pw))) { L.setVault({ ...lm, src: 'ledger' }); return afterUnlock(); }
+        }
+        app.gateErr = 'Password non corretta.'; render(); break;
+      }
+      case 'g-face': {
+        try { if (await L.unlockWithPasskey()) return afterUnlock(); } catch (err) { app.gateErr = 'Face ID / Touch ID non riuscito: usa la password.'; render(); }
+        break;
+      }
+      case 'g-ledger': {
+        const pw = document.getElementById('g-pw').value;
+        if (!(await L.checkPassword(app.ledgerMeta, pw))) { app.gateErr = 'Non è la password di The Ledger.'; render(); break; }
+        L.setVault({ salt: app.ledgerMeta.salt, viv: app.ledgerMeta.viv, vct: app.ledgerMeta.vct, iter: app.ledgerMeta.iter, src: 'ledger' }); afterUnlock(); break;
+      }
+      case 'g-db': {
+        try {
+          app.sync.setServer(document.getElementById('g-url').value, document.getElementById('g-key').value);
+          await app.sync.signIn(document.getElementById('g-email').value.trim(), document.getElementById('g-dbpw').value);
+          app.ledgerMeta = await app.sync.ledgerMeta();
+          app.gateErr = app.ledgerMeta ? null : 'Collegato, ma non trovo l’archivio di The Ledger in questo database: crea una password solo per The Analyst.';
+        } catch (err) { app.gateErr = err.message; }
+        render(); break;
+      }
+      case 'g-create': {
+        const pw = document.getElementById('g-new').value;
+        if (pw.length < 8) { app.gateErr = 'La password deve avere almeno 8 caratteri.'; render(); break; }
+        L.setVault(await L.makeVault(pw)); afterUnlock(); break;
+      }
+      case 'pk-on': try { await L.registerPasskey(); toast('Face ID / Touch ID attivato su questo dispositivo'); } catch (err) { toast(err.name === 'NotAllowedError' ? 'Attivazione annullata' : err.message, 6000); } render(); break;
+      case 'pk-off': L.removePasskey(); toast('Face ID / Touch ID disattivato'); render(); break;
+      case 'lock-now': app.locked = true; app.modal = null; render(true); break;
+      case 'check-update': {
+        setBusy('Cerco aggiornamenti…');
+        try { const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration()); if (reg) await reg.update(); if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch {}
+        location.reload(); break;
+      }
+      case 'br-multi': {
+        const n = +document.getElementById('br-n').value || 3;
+        const all = reportYears(co).slice().sort((x, y) => y.fy - x.fy);
+        const todo = all.filter((y) => SECTIONS.some((s2) => !repOf(co, y.fy).sections[s2.id]));
+        const list = (todo.length ? todo : all);
+        const packs = [];
+        for (let i = 0; i < list.length; i += n) packs.push(list.slice(i, i + n).sort((x, y) => x.fy - y.fy));
+        app.packs = { items: packs.map((p) => ({ years: p, text: null })), n };
+        openModal(packsModal(co)); break;
+      }
+      case 'pack-dl': {
+        const pk = app.packs.items[+el.dataset.i];
+        try {
+          if (!pk.text) {
+            const items = [];
+            for (const y of pk.years) { const d = await ensureDoc(co, y.id); d.fy = y.fy; items.push({ doc: d, fy: y.fy }); }
+            setBusy(null);
+            const prev = repOf(co, pk.years[0].fy - 1).sections.risks;
+            const b = buildBridgeMulti(items, co.name || co.ticker, co.ticker, prev && prev.md);
+            pk.text = b.text; pk.chars = b.chars;
+          }
+          const fys = pk.years.map((y) => y.fy);
+          X.download(`The Analyst ${co.ticker} ${fys[0]}-${fys[fys.length - 1]}.md`, new Blob([pk.text], { type: 'text/markdown;charset=utf-8' }));
+          pk.done = true; openModal(packsModal(co));
+        } catch (err) { setBusy(null); toast(err.message, 6000); }
+        break;
+      }
       case 'stop': if (app.batch) { app.batch.stop = true; setBusy('Mi fermo dopo la sezione in corso…'); } break;
       case 'arpct': app.ui.arPct = !app.ui.arPct; saveUI(); render(); break;
       case 'rep-fy': app.ui.repFy ||= {}; app.ui.repFy[co.ticker] = +el.dataset.v; saveUI(); render(); break;
@@ -1151,6 +1304,11 @@ async function onClick(e) {
       case 'br-file': X.download(`The Analyst ${co.ticker} ${app.bridge.fy} ${app.bridge.ids.length > 1 ? 'relazione' : app.bridge.ids[0]}.md`, new Blob([app.bridge.text], { type: 'text/markdown;charset=utf-8' })); break;
       case 'br-save': {
         const txt = document.getElementById('br-answer').value;
+        if (splitByHeader(txt).length) {
+          const r = await importAnswer(txt, 'testo incollato', co); scheduleSync(); app.bridge = null; closeModal();
+          toast([r.done.length ? 'Importato — ' + r.done.join(' · ') : '', r.skipped.length ? 'Non importati: ' + r.skipped.join(' · ') : ''].filter(Boolean).join('\n'), 9000);
+          break;
+        }
         const got = parseBridge(txt, app.bridge.ids);
         const ids = Object.keys(got).filter((k) => app.bridge.ids.includes(k) || app.bridge.ids.length > 1);
         if (!ids.length) return toast('Non trovo le sezioni nella risposta: controlla che contenga le righe "=== SEZIONE: … ===" e "=== SINTESI ==="', 7000);
@@ -1275,25 +1433,11 @@ async function onChange(e) {
         const files = [...el.files]; if (!files.length) return;
         const done = [], skipped = [];
         for (const f of files) {
-          try {
-            const txt = await readAnswerFile(f);
-            const h = parseHeader(txt);
-            const tk = h ? h.ticker : (co && co.ticker);
-            const target = tk && app.st.co.get(tk);
-            const fy = h ? h.fy : (app.bridge ? app.bridge.fy : null);
-            if (!target || !fy) { skipped.push(`${f.name} (titolo o anno non riconosciuti)`); continue; }
-            const got = parseBridge(txt, h || !app.bridge ? SECTIONS.map((x) => x.id) : app.bridge.ids);
-            const ids = Object.keys(got);
-            if (!ids.length) { skipped.push(`${f.name} (nessuna sezione trovata)`); continue; }
-            const rep = repOf(target, fy);
-            const y = reportYears(target).find((x) => x.fy === fy);
-            for (const k of ids) rep.sections = { ...rep.sections, [k]: { md: got[k].md, more: got[k].more, at: new Date().toISOString(), model: 'Abbonamento (file importato)', src: y ? y.label : f.name, lang: getLang() } };
-            app.st.rep.set(`${target.ticker}:${fy}`, rep); await app.store.put(`rep:${target.ticker}:${fy}`, rep);
-            done.push(`${target.ticker} ${fy}: ${ids.length} sezioni`);
-          } catch (err) { skipped.push(`${f.name} (${err.message})`); }
+          try { const r = await importAnswer(await readAnswerFile(f), f.name, co); done.push(...r.done); skipped.push(...r.skipped); }
+          catch (err) { skipped.push(`${f.name} (${err.message})`); }
         }
         scheduleSync(); app.bridge = null; app.modal = null; render();
-        toast([done.length ? 'Importato — ' + done.join(' · ') : '', skipped.length ? 'Non importati: ' + skipped.join(' · ') : ''].filter(Boolean).join('\n'), 8000);
+        toast([done.length ? 'Importato — ' + done.join(' · ') : '', skipped.length ? 'Non importati: ' + skipped.join(' · ') : ''].filter(Boolean).join('\n'), 9000);
         break;
       }
       case 'lang': setLang(el.value); toast(el.value === 'en' ? 'Le nuove sintesi saranno in inglese' : 'Le nuove sintesi saranno in italiano'); render(); break;
@@ -1306,6 +1450,7 @@ root.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   if (e.target.id === 'add-t' && app.sync.loggedIn) { e.preventDefault(); addFromSec(); }
   if (e.target.id === 'add-t2' || e.target.id === 'add-n') { e.preventDefault(); const b = root.querySelector('[data-act=add-manual]'); if (b) b.click(); }
+  if (['g-pw', 'g-new', 'g-dbpw'].includes(e.target.id)) { e.preventDefault(); const b = root.querySelector(e.target.id === 'g-new' ? '[data-act=g-create]' : e.target.id === 'g-dbpw' ? '[data-act=g-db]' : '[data-act=g-unlock],[data-act=g-ledger]'); if (b) b.click(); }
   if (e.target.id === 's-pw') { e.preventDefault(); const b = root.querySelector('[data-act=login]'); if (b) b.click(); }
 });
 

@@ -512,3 +512,6 @@ ol.steps .chips { display: inline-flex; margin-left: 6px; vertical-align: middle
 .reader p.subh { font-family: var(--sans); font-weight: 700; font-size: 14px; margin-top: 16px; }
 .reader h4 { font-family: var(--sans); font-size: 13px; letter-spacing: .05em; text-transform: uppercase; margin: 20px 0 8px; }
 .sechead .chips { justify-content: flex-end; }
+.gate { max-width: 440px; margin: 0 auto; padding: calc(48px + var(--safe-t)) 18px 40px; }
+.gate h1 { font-family: var(--serif); font-size: 34px; margin: 0 0 6px; }
+.gate .card { margin-top: 12px; }

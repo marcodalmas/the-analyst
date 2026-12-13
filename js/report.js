@@ -336,3 +336,58 @@ async function unzipEntry(u8, wanted) {
   }
   return null;
 }
+
+// ---------------- Più esercizi in un solo file ----------------
+// Per stare nei limiti di una chat, ogni esercizio porta le parti essenziali, accorciate se molto lunghe.
+export function compactParts(doc) {
+  const out = []; const used = new Set();
+  const add = (p, cap, sec) => {
+    if (!p) return; const key = p.retrieval ? `${p.name}|${sec}` : p.name;
+    if (used.has(key)) return; used.add(key);
+    out.push({ name: p.retrieval ? `${p.name} (${sec})` : p.name, text: p.text.slice(0, cap), cut: p.cut || p.text.length > cap });
+  };
+  add(sourceFor(doc, 'business')[0], 32000, 'business');
+  add(sourceFor(doc, 'risks')[0], 42000, 'risks');
+  add(sourceFor(doc, 'mgmt')[0], 45000, 'mgmt');
+  const ex = sourceFor(doc, 'extra'); add(ex.find((p) => /Item (8|18)/.test(p.name)) || ex[0], 12000, 'extra');
+  return out;
+}
+
+/** docs: [{ doc, fy }] dal più vecchio al più recente. Un file con istruzioni e il testo di più esercizi. */
+export function buildBridgeMulti(items, company, ticker, prevRisksFirst) {
+  const lang = getLang();
+  const fys = items.map((x) => x.fy);
+  const tasks = SECTIONS.map((x) => `--- ${x.id} (${x.it}) ---\n${TASKS[x.id](x.id === 'risks' && prevRisksFirst ? titlesOf(prevRisksFirst) : null)}`).join('\n\n');
+  const text = `# Istruzioni per l'analisi dei bilanci ${fys.join(', ')} di ${company}
+
+## Consegna
+Il testo contiene ${items.length} esercizi. Lavora UN ESERCIZIO ALLA VOLTA, dal più vecchio al più recente.
+Per ogni esercizio crea un FILE scaricabile in formato Markdown chiamato ${ticker}-ANNO-relazione.md (se non puoi creare file, scrivi il contenuto direttamente nella risposta).
+La prima riga di ogni file deve essere esattamente:
+=== THE ANALYST · ${ticker} · ANNO ===
+(con l'anno dell'esercizio al posto di ANNO). Poi le ${SECTIONS.length} sezioni nel formato indicato sotto.
+Dopo ogni esercizio fermati e scrivi CONTINUA: io ti risponderò "continua" e passerai al successivo.
+Per i rischi, a partire dal secondo esercizio segna con [NUOVO] quelli che non c'erano nell'esercizio precedente e chiudi l'approfondimento con "### Rischi non più citati".
+
+${SYSTEM(company, 'bilancio annuale', fys.join(', '))}${langNote(lang)}
+
+## Formato di ogni esercizio
+Ogni sezione inizia con una riga che contiene SOLO il suo codice, ad esempio:
+=== SEZIONE: business ===
+e dentro ogni sezione usa i separatori === SINTESI === e === APPROFONDIMENTO ===. Le sezioni, nell'ordine: ${SECTIONS.map((x) => `${x.id} (${x.it})`).join(', ')}.
+
+## Istruzioni per ogni sezione
+${tasks}
+
+${items.map(({ doc, fy }) => `##### ESERCIZIO ${fy} (${doc.form || 'relazione annuale'}) #####\n\n${compactParts(doc).map((p) => `===== ${fy} · ${p.name}${p.cut ? ' (in parte)' : ''} =====\n${p.text}`).join('\n\n')}`).join('\n\n')}
+`;
+  return { text, chars: text.length, fys };
+}
+
+/** Divide un testo che contiene più esercizi (intestazioni "=== THE ANALYST · TICKER · ANNO ===") in pezzi. */
+export function splitByHeader(text) {
+  const re = /=+\s*THE ANALYST\s*[·\-|]\s*([A-Z0-9.\-]+)\s*[·\-|]\s*(\d{4})\s*=+/gi;
+  const hits = []; let m;
+  while ((m = re.exec(text))) hits.push({ ticker: m[1].toUpperCase(), fy: +m[2], start: m.index, end: re.lastIndex });
+  return hits.map((h, i) => ({ ticker: h.ticker, fy: h.fy, text: text.slice(h.end, i + 1 < hits.length ? hits[i + 1].start : text.length) }));
+}

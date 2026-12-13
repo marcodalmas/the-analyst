@@ -62,6 +62,16 @@ AI: usa il fornitore e la chiave di The Ledger, oppure altri scelti in Impostazi
 
 Non serve una chiave API. In **Relazione annuale** premi "Prepara il … per Claude o ChatGPT": l'app crea un file con le istruzioni e le parti del 10-K. Allegalo in una nuova chat di Claude o ChatGPT, invia, copia la risposta e incollala con "Incolla la risposta": l'app la divide da sola nelle sezioni. Si può fare per tutto l'esercizio o per una sezione alla volta. La lingua delle sintesi (italiano o inglese) si sceglie in Impostazioni → AI. Il testo originale si legge sempre con "Leggi l'originale".
 
+## Più esercizi insieme
+
+"Prepara i file per tutti gli anni" divide gli esercizi in file da 2–5 anni (3 consigliato). Allega un file in una chat: Claude o ChatGPT lavorano un esercizio alla volta e restituiscono un file "TICKER-ANNO-relazione.md" per ciascuno. Poi li importi tutti insieme: l'app riconosce titolo ed esercizio dalla prima riga.
+
+## Password, Face ID e aggiornamenti
+
+- Al primo avvio scegli se entrare con la password di The Ledger (consigliato) o con una password solo per The Analyst. L'app si blocca da sola dopo 5 minuti in background.
+- Impostazioni → Sicurezza: "Attiva Face ID / Touch ID" su ogni dispositivo, "Blocca ora", "Cerca aggiornamenti".
+- La password protegge l'accesso all'app. I bilanci sono pubblici, quindi i dati non sono cifrati come in The Ledger e The Portfolio.
+
 ## Relazione annuale: come funziona
 
 L'app scarica il testo del 10-K di ogni anno e ne ricava le parti giuste: Item 1 per modello di business e strategia, Item 1A per i rischi, Item 7 per le note del management, Item 7 e le note al bilancio per le voci straordinarie. Le manda al fornitore di AI che hai scelto, con istruzioni precise: usare solo quel testo, tradurre in modo fedele, riportare le cifre senza arrotondarle, lasciare il termine inglese tra parentesi quando serve e scrivere "il bilancio non lo indica" quando un'informazione manca. Ogni sezione ha tre livelli di lettura:
