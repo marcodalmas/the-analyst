@@ -93,13 +93,26 @@ export class Sync {
   }
 
   // ---- Funzione "sec" su Supabase ----
+  /** Verifica della funzione: restituisce { ok, msg } con l'indirizzo chiamato e la risposta. */
+  async secCheck() {
+    const url = `${this.cfg.url}/functions/v1/sec?path=${encodeURIComponent('/files/company_tickers.json')}`;
+    let token;
+    try { token = await this.token(); } catch (e) { return { ok: false, msg: e.message }; }
+    try {
+      const r = await fetch(url, { headers: { apikey: this.cfg.key, Authorization: `Bearer ${token}` } });
+      const t = await r.text();
+      if (r.ok) { let n = 0; try { n = Object.keys(JSON.parse(t)).length; } catch {} return { ok: true, msg: `Funziona: la SEC ha risposto con ${n.toLocaleString('it-IT')} società.` }; }
+      return { ok: false, msg: `Indirizzo chiamato: ${this.cfg.url}/functions/v1/sec — risposta ${r.status}: ${t.slice(0, 200)}` };
+    } catch (e) { return { ok: false, msg: `Indirizzo chiamato: ${this.cfg.url}/functions/v1/sec — errore di rete: ${e.message}` }; }
+  }
+
   async secFetch(path, as = 'json') {
     if (!this.configured) throw new Error('Per scaricare dalla SEC serve il collegamento a Supabase (Impostazioni → Database).');
     const token = await this.token();
     const r = await fetch(`${this.cfg.url}/functions/v1/sec?path=${encodeURIComponent(path)}`, { headers: { apikey: this.cfg.key, Authorization: `Bearer ${token}` } });
     if (r.status === 404) {
       const t = await r.text();
-      if (/function not found|NOT_FOUND|Requested function/i.test(t)) throw new Error('La funzione "sec" non è ancora installata su Supabase: vedi il LEGGIMI, punto 3.');
+      if (/function not found|NOT_FOUND|Requested function/i.test(t)) throw new Error(`Supabase non trova una funzione chiamata "sec" in questo progetto (${this.cfg.url}/functions/v1/sec). Controlla in Supabase → Edge Functions che il nome sia esattamente "sec" e che il progetto sia lo stesso dell'indirizzo indicato.`);
       throw new Error('Documento non trovato alla SEC.');
     }
     if (!r.ok) throw new Error(`SEC: errore ${r.status} ${(await r.text()).slice(0, 140)}`);

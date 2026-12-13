@@ -13,7 +13,7 @@ import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
 import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces } from './report.js';
 import * as X from './export.js';
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -989,7 +989,8 @@ function settingsView() {
       <label class="field">Indirizzo del progetto<input id="s-url" value="${esc(s.cfg.url || '')}" placeholder="https://xxxx.supabase.co"></label>
       <label class="field">Chiave pubblica (anon / publishable)<input id="s-key" value="${esc(s.cfg.key || '')}"></label>
       ${s.loggedIn ? `<p class="note">Accesso come <strong>${esc(s.cfg.session.email || '')}</strong>${s.cfg.lastSync ? ` · ultima sincronizzazione ${new Date(s.cfg.lastSync).toLocaleString('it-IT')}` : ''}</p>
-        <div class="actions"><button class="btn" data-act="sync">Sincronizza ora</button><button class="btn light" data-act="logout">Esci</button></div>`
+        <div class="actions"><button class="btn" data-act="sync">Sincronizza ora</button><button class="btn light" data-act="sec-check">Verifica funzione SEC</button><button class="btn light" data-act="logout">Esci</button></div>
+        ${app.secCheck ? `<p class="${app.secCheck.ok ? 'note' : 'err'}">${esc(app.secCheck.msg)}</p>` : ''}`
       : `<label class="field">Email<input id="s-email" type="email" autocomplete="username" value="${esc(s.cfg.email || '')}"></label><label class="field">Password del database<input id="s-pw" type="password" autocomplete="current-password"></label>
         <button class="btn block" data-act="login">Accedi</button>`}</div>
     <div class="card stack"><h2 class="sec">Prezzi</h2>
@@ -1140,6 +1141,7 @@ async function onClick(e) {
         toast('Accesso effettuato'); render(); await runSync(false); break;
       }
       case 'logout': app.sync.signOut(); render(); break;
+      case 'sec-check': setBusy('Verifico la funzione sec…'); app.secCheck = await app.sync.secCheck(); setBusy(null); render(); break;
       case 'sync': await runSync(false); break;
       case 'save-keys': M.setKeys({ finnhub: document.getElementById('k-fh').value.trim(), alphavantage: document.getElementById('k-av').value.trim() }); toast('Chiavi salvate'); render(); break;
       case 'save-ai': saveAIConfig({ provider: document.getElementById('ai-p').value, key: document.getElementById('ai-k').value.trim(), model: document.getElementById('ai-m').value.trim(), base: document.getElementById('ai-b').value.trim() }); toast('Impostazioni AI salvate'); render(); break;
