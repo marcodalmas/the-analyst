@@ -229,7 +229,7 @@ export function fullPieces(doc, sectionId) {
  * Prepara un unico testo (istruzioni + parti del 10-K) da incollare o allegare in Claude o ChatGPT.
  * sectionIds: sezioni da scrivere. Restituisce { text, chars, src }.
  */
-export function buildBridge(doc, company, sectionIds, prevRisks) {
+export function buildBridge(doc, company, sectionIds, prevRisks, ticker = '') {
   const lang = getLang();
   const label = doc.form ? `bilancio annuale (${doc.form})` : 'bilancio annuale';
   // Parti del bilancio senza doppioni: per ogni parte tiene la versione più lunga richiesta.
@@ -241,7 +241,14 @@ export function buildBridge(doc, company, sectionIds, prevRisks) {
   const parts = [...byName.values()];
   const secs = SECTIONS.filter((x) => sectionIds.includes(x.id));
   const tasks = secs.map((x) => `--- ${x.id} (${x.it}) ---\n${TASKS[x.id](x.id === 'risks' ? titlesOf(prevRisks) : null)}`).join('\n\n');
+  const fname = `${ticker || 'titolo'}-${doc.fy}-relazione.md`;
   const text = `# Istruzioni per l'analisi del bilancio ${doc.fy} di ${company}
+
+## Consegna
+Crea un FILE scaricabile in formato Markdown chiamato ${fname} con il risultato (se non puoi creare file, scrivi lo stesso contenuto direttamente nella risposta).
+La prima riga del file deve essere esattamente:
+=== THE ANALYST · ${ticker} · ${doc.fy} ===
+Poi le sezioni richieste, nel formato indicato qui sotto. Non aggiungere altro prima o dopo.
 
 ${SYSTEM(company, label, doc.fy)}${langNote(lang)}
 
@@ -284,4 +291,48 @@ export function parseBridge(answer, sectionIds) {
     }
   });
   return out;
+}
+
+/** Legge l'intestazione "=== THE ANALYST · TICKER · ANNO ===" di un file di risposta. */
+export function parseHeader(text) {
+  const m = String(text || '').match(/=+\s*THE ANALYST\s*[·\-|]\s*([A-Z0-9.\-]+)\s*[·\-|]\s*(\d{4})\s*=+/i);
+  return m ? { ticker: m[1].toUpperCase(), fy: +m[2] } : null;
+}
+
+/** Testo di un file .md, .txt o .docx (Word, anche esportato da Pages). */
+export async function readAnswerFile(file) {
+  const name = (file.name || '').toLowerCase();
+  if (!name.endsWith('.docx')) return file.text();
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const xml = await unzipEntry(buf, 'word/document.xml');
+  if (!xml) throw new Error(`${file.name}: non riesco a leggere il file Word`);
+  // Paragrafi → righe; testo dei "run" concatenato.
+  return xml.replace(/<w:tab\/>/g, '\t').replace(/<w:br[^>]*\/>/g, '\n').replace(/<\/w:p>/g, '\n')
+    .replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+}
+
+// Lettore ZIP minimo (per i .docx): cerca un file nella directory centrale e lo decomprime con DecompressionStream.
+async function unzipEntry(u8, wanted) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return null;
+  const count = dv.getUint16(eocd + 10, true); let p = dv.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const fname = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+    if (fname === wanted) {
+      const lnl = dv.getUint16(off + 26, true), lxl = dv.getUint16(off + 28, true);
+      const data = u8.subarray(off + 30 + lnl + lxl, off + 30 + lnl + lxl + csize);
+      if (method === 0) return dec.decode(data);
+      const ds = new DecompressionStream('deflate-raw');
+      const out = await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer();
+      return dec.decode(out);
+    }
+    p += 46 + nlen + xlen + clen;
+  }
+  return null;
 }

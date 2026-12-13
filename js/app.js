@@ -10,10 +10,10 @@ import * as SEC from './sec.js';
 import * as M from './market.js';
 import { PROVIDERS, loadAIConfig, saveAIConfig, aiReady, ask, search, pdfToChunks, testAI } from './ai.js';
 import { lineChart, barChart, wireCharts, PALETTE } from './charts.js';
-import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces, buildBridge, parseBridge, getLang, setLang } from './report.js';
+import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, fullPieces, buildBridge, parseBridge, getLang, setLang, parseHeader, readAnswerFile } from './report.js';
 import * as X from './export.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -790,8 +790,8 @@ function reportView(c) {
   const head = (app.repError ? `<div class="card connect"><h2 class="sec">Generazione non riuscita</h2><p class="err">${esc(app.repError)}</p><p class="note">Controlla in Impostazioni → AI con "Prova l'AI". Se l'errore riguarda il testo del 10-K, verifica la funzione SEC.</p></div>` : '') + `<div class="card"><div class="sechead"><h2 class="sec">Esercizio ${sel.fy}</h2><span class="note">${done}/${SECTIONS.length} sezioni</span></div>${chips}
     <p class="note">Fonte: ${esc(sel.label)}. ${sel.f ? `<a target="_blank" rel="noopener" href="${SEC.viewerUrl(co.cik, sel.f)}">Apri l'originale ↗</a>` : ''}</p>
     <div class="bridge"><h3 class="cap3">Con il tuo abbonamento Claude o ChatGPT</h3>
-      <div class="actions"><button class="btn" data-act="br-prep" data-s="all">Prepara il ${sel.fy} per Claude o ChatGPT</button><button class="btn light" data-act="br-paste" data-s="all">Incolla la risposta</button></div>
-      <p class="note">L'app prepara istruzioni e testo del 10-K; tu li alleghi in Claude o ChatGPT e incolli qui la risposta, che viene divisa nelle ${SECTIONS.length} sezioni. Lingua delle sintesi: <strong>${getLang() === 'en' ? 'inglese' : 'italiano'}</strong> (si cambia in Impostazioni → AI).</p></div>
+      <div class="actions"><button class="btn" data-act="br-prep" data-s="all">Prepara il file del ${sel.fy}</button><label class="btn light">Importa i file di risposta<input type="file" multiple accept=".md,.markdown,.txt,.docx,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" data-ch="br-import" hidden></label><button class="btn light" data-act="br-paste" data-s="all">Incolla il testo</button></div>
+      <p class="note">1) Scarica il file e allegalo in una nuova chat di Claude o ChatGPT. 2) Ti restituiscono un file "…-relazione.md". 3) Importalo qui: puoi importare più anni (e più titoli) insieme, l'app riconosce da sola titolo ed esercizio. Lingua delle sintesi: <strong>${getLang() === 'en' ? 'inglese' : 'italiano'}</strong> (si cambia in Impostazioni → AI).</p></div>
     ${aiOn ? `<div class="bridge"><h3 class="cap3">In automatico (API ${esc(PROVIDERS[cfg.provider].label)})</h3><div class="actions">${done < SECTIONS.length ? `<button class="btn light" data-act="rep-year">Genera le sezioni mancanti del ${sel.fy}</button>` : ''}${yrs.length * SECTIONS.length - totalDone > 0 ? `<button class="btn light" data-act="rep-all">Genera per tutti gli anni (${yrs.length * SECTIONS.length - totalDone} sezioni)</button>` : ''}</div></div>` : ''}
     <p class="note">Ogni sezione si basa solo sul bilancio di quell'anno. Sotto ogni sezione puoi leggere il testo originale.</p></div>`;
   const cards = SECTIONS.map((s) => {
@@ -883,7 +883,7 @@ function bridgeModal(co) {
     ${b.text ? `<ol class="steps">
       <li><strong>Prendi il testo</strong> (circa ${kb.toLocaleString('it-IT')} mila caratteri, ~${Math.max(1, Math.round(b.chars / 3500))} pagine): <span class="chips"><button class="chip" data-act="br-file">Scarica il file</button><button class="chip" data-act="br-copy">Copia</button></span></li>
       <li><strong>Apri una nuova chat</strong> e allega il file (o incolla il testo), poi invia: <span class="chips"><a class="chip" href="https://claude.ai/new" target="_blank" rel="noopener">Claude ↗</a><a class="chip" href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT ↗</a></span></li>
-      <li><strong>Copia la risposta</strong> (se si ferma con CONTINUA, scrivi "continua" e copia anche il seguito) e incollala qui sotto.</li></ol>
+      <li><strong>Riporta il risultato nell'app</strong>: scarica il file "${esc(co.ticker)}-${b.fy}-relazione.md" che ti restituiscono e importalo <label class="chip">qui<input type="file" multiple accept=".md,.markdown,.txt,.docx" data-ch="br-import" hidden></label>, oppure copia la risposta e incollala sotto. Se si ferma con CONTINUA, scrivi "continua" e prendi anche il seguito.</li></ol>
       <p class="note">Consiglio: con testi così lunghi è meglio allegare il file che incollare. Claude li legge per intero; con ChatGPT usa un modello con contesto ampio.</p>` : '<p class="note">Incolla qui la risposta di Claude o ChatGPT per l\'esercizio scelto.</p>'}
     <label class="field">Risposta di Claude o ChatGPT<textarea id="br-answer" rows="8" placeholder="Incolla qui tutta la risposta, compresi i separatori === SEZIONE: … ==="></textarea></label>
     <label class="field">Con quale servizio?<select id="br-who"><option>Claude (abbonamento)</option><option>ChatGPT (abbonamento)</option><option>Altro</option></select></label>
@@ -1137,7 +1137,7 @@ async function onClick(e) {
         try {
           const doc = await ensureDoc(co, y.id); doc.fy = y.fy; setBusy(null);
           const prev = repOf(co, y.fy - 1).sections.risks;
-          const br = buildBridge(doc, co.name || co.ticker, ids, prev && prev.md);
+          const br = buildBridge(doc, co.name || co.ticker, ids, prev && prev.md, co.ticker);
           app.bridge = { fy: y.fy, ids, ...br };
           openModal(bridgeModal(co));
         } catch (err) { setBusy(null); toast(err.message, 6000); }
@@ -1271,6 +1271,31 @@ async function onChange(e) {
         const r = await app.store.importBackup(data); await reload(); scheduleSync(); toast(`Importazione completata: ${r.added} elementi nuovi, ${r.merged} uniti a quelli esistenti`, 5000); render(); break;
       }
       case 'cmp-m': app.ui.cmpM = el.value; saveUI(); render(); break;
+      case 'br-import': {
+        const files = [...el.files]; if (!files.length) return;
+        const done = [], skipped = [];
+        for (const f of files) {
+          try {
+            const txt = await readAnswerFile(f);
+            const h = parseHeader(txt);
+            const tk = h ? h.ticker : (co && co.ticker);
+            const target = tk && app.st.co.get(tk);
+            const fy = h ? h.fy : (app.bridge ? app.bridge.fy : null);
+            if (!target || !fy) { skipped.push(`${f.name} (titolo o anno non riconosciuti)`); continue; }
+            const got = parseBridge(txt, h || !app.bridge ? SECTIONS.map((x) => x.id) : app.bridge.ids);
+            const ids = Object.keys(got);
+            if (!ids.length) { skipped.push(`${f.name} (nessuna sezione trovata)`); continue; }
+            const rep = repOf(target, fy);
+            const y = reportYears(target).find((x) => x.fy === fy);
+            for (const k of ids) rep.sections = { ...rep.sections, [k]: { md: got[k].md, more: got[k].more, at: new Date().toISOString(), model: 'Abbonamento (file importato)', src: y ? y.label : f.name, lang: getLang() } };
+            app.st.rep.set(`${target.ticker}:${fy}`, rep); await app.store.put(`rep:${target.ticker}:${fy}`, rep);
+            done.push(`${target.ticker} ${fy}: ${ids.length} sezioni`);
+          } catch (err) { skipped.push(`${f.name} (${err.message})`); }
+        }
+        scheduleSync(); app.bridge = null; app.modal = null; render();
+        toast([done.length ? 'Importato — ' + done.join(' · ') : '', skipped.length ? 'Non importati: ' + skipped.join(' · ') : ''].filter(Boolean).join('\n'), 8000);
+        break;
+      }
       case 'lang': setLang(el.value); toast(el.value === 'en' ? 'Le nuove sintesi saranno in inglese' : 'Le nuove sintesi saranno in italiano'); render(); break;
       default: break;
     }
