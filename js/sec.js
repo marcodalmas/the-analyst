@@ -238,8 +238,9 @@ export function parseReport(html) {
   const head = trs.filter((tr) => tr.querySelector('th'));
   const titleCell = head[0] && head[0].querySelector('th');
   const titleText = titleCell ? titleCell.textContent.replace(/\s+/g, ' ').trim() : '';
+  const headText = head.map((tr) => tr.textContent).join(' ').replace(/\s+/g, ' ');
   const title = titleText.split(' - ')[0].trim();
-  const mScale = scaleOf(titleText, 'm'), sScale = scaleOf(titleText, 'sh');
+  const mScale = scaleOf(/in (thousands|millions|billions)/i.test(titleText) ? titleText : headText, 'm'), sScale = scaleOf(/in (thousands|millions|billions)/i.test(titleText) ? titleText : headText, 'sh');
   // Colonne: gruppi ("12 Months Ended") nella prima riga, date nella seconda.
   let cols = [];
   if (head.length >= 2) {
@@ -268,7 +269,8 @@ export function parseReport(html) {
       if (ps) return n;
       return sh ? (n * sScale) / 1e6 : (n * mScale) / 1e6;
     });
-    const h = v.every((x) => x == null);
+    // Titolo di gruppo: concetto "Abstract" (o nessun concetto) e nessun valore. Una voce vera senza valori resta una voce.
+    const h = v.every((x) => x == null) && (!c || /Abstract$/.test(c));
     rows.push({ c, l, v, h, ps, sh });
   }
   return { title, scaleText: titleText.slice(title.length).replace(/^\s*-\s*/, ''), cols, rows };
@@ -294,41 +296,113 @@ export async function fetchAsReported(sync, cik, filing) {
 }
 
 /**
- * Prospetto pluriennale come depositato: unisce i depositi per concetto XBRL.
- * mode: 'orig' = valore del deposito di quell'anno (com'era stato pubblicato), 'last' = ultimo valore riesposto.
- * Restituisce { years: [fy], rows: [{ key, l, h, ps, sh, v: { fy: n } }] }.
+ * Correzione dell'unità di misura di ogni deposito (alcuni report non dichiarano bene migliaia/milioni).
+ * Confronta i valori di un deposito con quelli dei depositi più recenti per gli stessi anni e con lo schema
+ * riclassificato (anchor: fy → { revenue, netIncome, totalAssets } in milioni). Restituisce Map(acc → fattore).
  */
-export function mergeAsReported(filings, st, mode = 'orig') {
+const ANCHOR_KEYS = { revenue: /(^|[_:])(Revenues|RevenueFromContractWithCustomerExcludingAssessedTax|SalesRevenueNet)$/, netIncome: /(^|[_:])NetIncomeLoss$/, totalAssets: /(^|[_:])Assets$/ };
+function factorOf(ratios) {
+  if (ratios.length < 1) return 1;
+  const r = ratios.map(Math.abs).sort((a, b) => a - b)[Math.floor(ratios.length / 2)];
+  if (r > 700 && r < 1400) return 1e-3;
+  if (r > 7e5 && r < 1.4e6) return 1e-6;
+  if (r > 1 / 1400 && r < 1 / 700) return 1e3;
+  return 1;
+}
+export function scaleFactors(filings, st, anchor) {
   const fs = filings.filter((f) => f.statements && f.statements[st]).sort((a, b) => (b.fy || 0) - (a.fy || 0) || b.filed.localeCompare(a.filed));
-  const rows = []; const idx = new Map(); const yearsSet = new Set();
-  const keyOf = (r) => (r.c ? r.c + (r.h ? '#h' : '') : 'l:' + r.l.toLowerCase());
+  const out = new Map(); const ref = new Map(); // "concetto|anno" → valore corretto
   for (const f of fs) {
     const S = f.statements[st];
-    // Colonne annuali (12 mesi per i flussi, chiusure d'esercizio per il patrimoniale).
+    const cols = S.cols.map((c, i) => ({ ...c, i })).filter((c) => c.fy && (c.months == null || c.months >= 12));
+    const viaAnchor = [], viaRef = [];
+    const top = new Map(); // concetto|anno → valore assoluto più grande (il totale, se il concetto si ripete per dimensione)
+    for (const r of S.rows) {
+      if (r.h || r.ps || r.sh || !r.c) continue;
+      for (const c of cols) {
+        const v = r.v[c.i]; if (v == null || !v) continue;
+        const key = r.c + '|' + c.fy;
+        if (!top.has(key) || Math.abs(v) > Math.abs(top.get(key).v)) top.set(key, { c: r.c, fy: c.fy, v });
+      }
+    }
+    for (const { c, fy, v } of top.values()) {
+      if (anchor && anchor[fy]) for (const [k, re] of Object.entries(ANCHOR_KEYS)) if (re.test(c) && anchor[fy][k]) viaAnchor.push(v / anchor[fy][k]);
+      const rv = ref.get(c + '|' + fy); if (rv) viaRef.push(v / rv);
+    }
+    const k = factorOf(viaAnchor.length ? viaAnchor : viaRef);
+    out.set(f.acc, k);
+    for (const [key, { v }] of top) if (!ref.has(key)) ref.set(key, v * k);
+  }
+  return out;
+}
+
+/**
+ * Prospetto pluriennale come depositato: unisce i depositi per concetto XBRL.
+ * Le righe che nello stesso prospetto ripetono il concetto (es. ricavi per tipo, distinti solo da una dimensione)
+ * sono tenute separate per etichetta. I titoli di gruppo sono quelli del deposito più recente.
+ * mode: 'orig' = valore del deposito di quell'anno, 'last' = ultimo valore riesposto.
+ * Restituisce { years: [fy], rows: [{ key, l, h, ps, sh, v: { fy: n } }], factors }.
+ */
+export function mergeAsReported(filings, st, mode = 'orig', anchor = null) {
+  const fs = filings.filter((f) => f.statements && f.statements[st]).sort((a, b) => (b.fy || 0) - (a.fy || 0) || b.filed.localeCompare(a.filed));
+  const factors = scaleFactors(fs, st, anchor);
+  const rows = []; const idx = new Map(); const yearsSet = new Set();
+  const norm = (l) => l.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  fs.forEach((f, fi) => {
+    const S = f.statements[st]; const k = factors.get(f.acc) || 1;
+    const counts = {}; for (const r of S.rows) if (r.c && !/Abstract$/.test(r.c)) counts[r.c] = (counts[r.c] || 0) + 1;
     const useCols = S.cols.map((c, i) => ({ ...c, i })).filter((c) => c.fy && (c.months == null || c.months >= 12));
     let prevPos = -1;
-    for (const r of S.rows) {
-      const key = keyOf(r);
+    for (const r0 of S.rows) {
+      // Prospetti salvati con la versione precedente: una voce vera senza valori era marcata come titolo.
+      const r = r0.h && r0.c && !/Abstract$/.test(r0.c) ? { ...r0, h: false } : r0;
+      if (!r.h && r.v.every((x) => x == null)) continue;
+      if (r.h && fi > 0) continue; // titoli di gruppo solo dal deposito più recente
+      const scaled = (i) => (r.v[i] == null ? null : r.ps || r.sh ? r.v[i] : r.v[i] * k);
+      let key = r.h ? 'h:' + (r.c || norm(r.l)) : r.c ? `${r.c}|${norm(r.l)}` : 'l:' + norm(r.l);
       let row = idx.get(key);
+      if (!row && !r.h) {
+        // Stessa voce con un'etichetta diversa (es. "Circulation" → "Subscription"): si riconosce dal concetto
+        // e, se il concetto è usato da più righe, dai valori degli anni in comune.
+        const same = rows.filter((x) => !x.h && (r.c ? x.c === r.c : x.key === key));
+        const matches = same.filter((x) => useCols.some((c) => { const a = x.v[c.fy], b2 = scaled(c.i); return a != null && b2 != null && Math.abs(a - b2) <= Math.max(0.5, Math.abs(a) * 0.005); }));
+        if (matches.length === 1) row = matches[0];
+        else if (!same.length || !matches.length) {
+          // Concetto cambiato tra un anno e l'altro (es. da voce aziendale a voce standard): stessi valori negli anni in comune.
+          const eq = (a, b2) => a != null && b2 != null && a !== 0 && Math.abs(a - b2) <= Math.max(0.5, Math.abs(a) * 0.005);
+          const cand = rows.filter((x) => !x.h && !!x.ps === !!r.ps && !!x.sh === !!r.sh && !x.taken?.has(f.acc)).filter((x) => {
+            const ov = useCols.filter((c) => x.v[c.fy] != null && r.v[c.i] != null);
+            return ov.length && ov.every((c) => eq(x.v[c.fy], scaled(c.i)));
+          });
+          if (cand.length === 1) row = cand[0];
+        }
+        if (row) {}
+        else if (r.c && counts[r.c] === 1 && same.length === 1 && !matches.length && !useCols.some((c) => same[0].v[c.fy] != null)) row = same[0];
+      }
       if (!row) {
-        row = { key, l: r.l, h: r.h, ps: r.ps, sh: r.sh, v: {}, src: {} };
+        row = { key, c: r.c, l: r.l, h: r.h, ps: r.ps, sh: r.sh, v: {}, src: {} };
         rows.splice(prevPos + 1, 0, row);
         idx.set(key, row);
       }
       prevPos = rows.indexOf(row);
+      if (r.h) continue;
+      (row.taken ||= new Set()).add(f.acc);
       for (const c of useCols) {
-        const val = r.v[c.i];
+        let val = r.v[c.i];
         if (val == null) continue;
+        if (!r.ps && !r.sh) val *= k;
         yearsSet.add(c.fy);
         const own = c.fy === f.fy;
         const cur = row.src[c.fy];
-        // orig: vince il deposito dello stesso anno; last: vince il deposito più recente (già in ordine).
         if (cur === undefined || (mode === 'orig' && own && !cur.own)) { row.v[c.fy] = val; row.src[c.fy] = { own, acc: f.acc }; }
       }
     }
-  }
+  });
   const years = [...yearsSet].sort((a, b) => a - b);
-  return { years, rows: rows.filter((r) => r.h || Object.keys(r.v).length) };
+  // Titoli senza voci con valori sotto di sé: si tolgono.
+  for (const r of rows) delete r.taken;
+  const keep = rows.filter((r, i) => { if (!r.h) return Object.keys(r.v).length > 0; const next = rows.slice(i + 1).find((x) => x.h || Object.keys(x.v).length); return next && !next.h; });
+  return { years, rows: keep, factors };
 }
 
 // ---------------- Testo dei documenti (per leggerli e fare domande) ----------------

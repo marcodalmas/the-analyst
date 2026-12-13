@@ -161,7 +161,8 @@ export async function companyWorkbook(c, filings, reps) {
 
   // Come depositati
   for (const [st, name] of [['is', 'Dep. conto economico'], ['bs', 'Dep. stato patrimoniale'], ['cf', 'Dep. rendiconto']]) {
-    const m = mergeAsReported(filings, st, 'orig');
+    const anchor = {}; for (const y of A.years) { const v = A.vals[y] || {}; anchor[y] = { revenue: v.revenue || null, netIncome: v.netIncome || null, totalAssets: v.totalAssets || null }; }
+    const m = mergeAsReported(filings, st, 'orig', anchor);
     if (!m.years.length) continue;
     const ys = m.years.slice().reverse();
     const rows = [[`${name.replace('Dep. ', 'Come depositato: ')} (milioni)`, 'Concetto XBRL', ...ys]];

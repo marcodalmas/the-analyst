@@ -14,7 +14,7 @@ import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, ful
 import * as L from './lock.js';
 import * as X from './export.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -533,7 +533,7 @@ function asReportedView(c) {
     const sel = fs.filter((f) => f.statements && f.statements[st]).sort((a, b) => (b.fy || 0) - (a.fy || 0));
     table = sel.length ? sel.slice(0, 1).map((f) => reportTable(f.statements[st], `${f.form} ${f.fy} — depositato il ${dIt(f.filed)}`)).join('') + `<p class="note">Questo prospetto si legge deposito per deposito: scegli l'anno nell'elenco qui sotto.</p>` : '<p class="note">Nessun prospetto scaricato.</p>';
   } else {
-    const m = SEC.mergeAsReported(fs, st, mode);
+    const m = SEC.mergeAsReported(fs, st, mode, anchorOf(c.A));
     if (m.years.length) {
       const ys = m.years.slice().reverse();
       const rev = st === 'is' ? revenueRow(m.rows) : null;
@@ -560,11 +560,17 @@ function asReportedView(c) {
   return head + table + '</div>' + extraCard + list;
 }
 
+function anchorOf(A) {
+  const out = {};
+  for (const y of A.years) { const v = A.vals[y] || {}; out[y] = { revenue: v.revenue || null, netIncome: v.netIncome || null, totalAssets: v.totalAssets || null }; }
+  return out;
+}
+
 function revenueRow(rows) {
   const cand = rows.filter((r) => !r.h && r.c && /(^|:)(Revenues|RevenueFromContractWithCustomer\w*|SalesRevenueNet|SalesRevenueGoodsNet|Revenue|RevenuesNetOfInterestExpense)$/.test(r.c));
   return cand.find((r) => /total/i.test(r.l)) || cand[0] || rows.find((r) => !r.h && /^(total )?(net )?(revenues?|sales)/i.test(r.l)) || null;
 }
-const isCostRow = (r) => !r.h && !r.ps && !r.sh && (/(Cost|Expense|Charges?|Impairment|Depreciation|Amortization|Provision|Loss)/.test(r.c || '') || /\b(costs?|expenses?|charges?)\b/i.test(r.l)) && !/\btotal\b/i.test(r.l);
+const isCostRow = (r) => !r.h && !r.ps && !r.sh && (/(Cost|Expense|Charges?|Impairment|Depreciation|Amortization|Provision|Loss)/.test(r.c || '') || /\b(costs?|expenses?|charges?)\b/i.test(r.l)) && !/\btotal\b/i.test(r.l) && !/(IncomeLoss|ProfitLoss|ComprehensiveIncome|GrossProfit|EarningsPerShare|IncomeTax)/.test(r.c || '') && !/\b(net (earnings|income|loss)|comprehensive|income tax|before (income )?taxes)\b/i.test(r.l);
 function arCostRanking(m, rev) {
   const ys = m.years; if (ys.length < 1) return '';
   const to = ys[ys.length - 1], from = ys[0];
@@ -577,11 +583,12 @@ function arCostRanking(m, rev) {
   return rankingHtml(items, from, to, 'Voci di costo più rilevanti (come depositate)', `Costi con i nomi usati dalla società, ordinati per incidenza media sui ricavi ${from}–${to}. Sono escluse le righe di totale.`);
 }
 
-function reportTable(S, caption) {
+function reportTable(S, caption, k = 1) {
   const cols = S.cols.length ? S.cols : [{ label: '' }];
+  const val = (r, i) => (r.ps ? fPs(r.v[i]) : fNum(r.v[i] != null && !r.sh ? r.v[i] * k : r.v[i]));
   return `<h3 class="cap3">${esc(S.title || '')}</h3><p class="note">${esc(caption || '')} · ${esc(S.scaleText || '')} (qui in milioni)</p>
     <div class="scroll sticky1"><table class="full stmt ar"><thead><tr><th></th>${cols.map((c) => `<th>${esc(c.group ? c.group + ' ' : '')}${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
-    ${S.rows.map((r) => `<tr class="${r.h ? 'h' : ''}"><td>${esc(r.l)}</td>${r.h ? `<td colspan="${cols.length}"></td>` : cols.map((_, i) => `<td>${r.ps ? fPs(r.v[i]) : fNum(r.v[i])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    ${S.rows.map((r) => `<tr class="${r.h ? 'h' : ''}"><td>${esc(r.l)}</td>${r.h ? `<td colspan="${cols.length}"></td>` : cols.map((_, i) => `<td>${val(r, i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${k !== 1 ? `<p class="note">Unità corretta dall'app: nel report i valori risultavano ${k < 1 ? 'in unità più piccole' : 'in unità più grandi'} di quanto dichiarato.</p>` : ''}`;
 }
 
 async function downloadAsReported(co, accs) {
@@ -604,7 +611,7 @@ function filingModal(co, acc) {
   app.arSel = sel;
   let content = '';
   if (sel.file) content = app.arHtml && app.arHtml.file === sel.file ? reportTable(app.arHtml.p, `${f.form} ${f.fy}`) : '<p class="note">Carico…</p>';
-  else if (sel.key && f.statements[sel.key]) content = reportTable(f.statements[sel.key], `${f.form} ${f.fy} — depositato il ${dIt(f.filed)}`);
+  else if (sel.key && f.statements[sel.key]) { const k = SEC.scaleFactors(filingsOf(co.ticker), sel.key, anchorOf(analyze(co))).get(f.acc) || 1; content = reportTable(f.statements[sel.key], `${f.form} ${f.fy} — depositato il ${dIt(f.filed)}`, k); }
   const notes = (f.reports || []).filter((r) => !/^Cover|Document and Entity/i.test(r.short));
   return `<div class="mhead"><h2 class="sec">${esc(f.form)} · esercizio ${f.fy}</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
     <div class="chips">${tabs.map((k) => `<button class="chip ${!sel.file && sel.key === k ? 'on' : ''}" data-act="arsel" data-acc="${acc}" data-k="${k}">${esc(f.statements[k].short || k)}</button>`).join('')}</div>
