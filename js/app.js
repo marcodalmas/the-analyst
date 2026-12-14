@@ -15,7 +15,7 @@ import * as L from './lock.js';
 import * as X from './export.js';
 import { groupAsReported } from './groups.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -397,9 +397,10 @@ function statementsView(c) {
   const base = st === 'is' ? 'revenue' : st === 'bs' ? 'totalAssets' : null;
   const fields = byStatement(st);
   const showDelta = !!app.ui.delta;
+  const empty = [];
   const rows = fields.map((f) => {
     const anyVal = ys.some((y) => A.vals[y] && ok(A.vals[y][f.id]));
-    if (!anyVal && (f.calc || mode === 'p')) return '';
+    if (!anyVal && (f.calc || mode === 'p' || !app.ui.showEmpty)) { if (!anyVal && !f.calc) empty.push(f.it); return ''; }
     const cells = ys.map((y) => {
       const yv = A.vals[y] || {}; const v = yv[f.id];
       const raw = co.years[y] || {}; const man = raw.man && raw.man[f.id];
@@ -421,6 +422,7 @@ function statementsView(c) {
       ${base ? `<button class="chip ${mode === 'v' ? 'on' : ''}" data-act="stmode" data-v="v">Valori</button><button class="chip ${mode === 'p' ? 'on' : ''}" data-act="stmode" data-v="p">% ${st === 'is' ? 'dei ricavi' : 'dell’attivo'}</button>` : ''}
       <button class="chip ${showDelta ? 'on' : ''}" data-act="delta">Variazione ${from}→${to}</button></div></div>
     <div class="scroll sticky1"><table class="full stmt"><thead><tr><th>${esc(co.cur || '')} mln</th>${showDelta ? '<th>Δ</th>' : ''}${ys.map((y) => `<th><button class="linkbtn" data-act="year-menu" data-fy="${y}">${y}</button><small>${esc(dIt(co.years[y] && co.years[y].end))}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+    ${empty.length ? `<p class="note">Voci non presenti nei bilanci di ${esc(co.ticker)} per questi anni: ${empty.map(esc).join(', ')}.${st === 'is' && empty.includes(F.costOfRevenue.it) && !empty.includes(F.totalOpex.it) ? ' Succede con le società che espongono i costi per natura (personale, carburante, servizi…): li trovi sommati in "Altri costi operativi" e, voce per voce, in "Come depositati".' : ''} <button class="linkbtn" data-act="show-empty">Mostrale per inserire un valore</button></p>` : app.ui.showEmpty ? '<p class="note"><button class="linkbtn" data-act="show-empty">Nascondi le voci vuote</button></p>' : ''}
     <p class="note">Tocca un valore per correggerlo. <span class="der-s">Corsivo</span> = calcolato dall'app; <span class="man-s">punto</span> = inserito o incollato da te (gli aggiornamenti dalla SEC non lo sovrascrivono). Tocca l'anno per vederne la fonte o eliminarlo.</p>
     ${mode === 'p' && base ? `<p class="note">In percentuale ${st === 'is' ? 'dei ricavi' : 'del totale attivo'}; sotto, la variazione in punti percentuali rispetto all'anno prima${st === 'is' ? ' (verde = migliora il margine, rosso = lo peggiora)' : ''}.</p>` : ''}
     <div class="actions">${co.cik ? '<button class="btn light" data-act="sec">Aggiorna dalla SEC</button>' : ''}<button class="btn light" data-act="paste">Incolla una tabella</button><button class="btn light" data-act="add-year">Aggiungi esercizio</button></div></div>
@@ -1210,6 +1212,7 @@ async function onClick(e) {
       case 'del-co': if (confirm(`Eliminare ${co.ticker} e tutti i suoi dati?`)) { await app.store.remove('co:' + co.ticker); for (const f of filingsOf(co.ticker)) await app.store.remove(`ar:${co.ticker}:${f.acc}`); for (const k of [...app.st.rep.keys()].filter((k) => k.startsWith(co.ticker + ':'))) await app.store.remove('rep:' + k); await reload(); scheduleSync(); location.hash = '#/'; } break;
       case 'arst': app.ui.arSt = el.dataset.v; saveUI(); render(); break;
       case 'armode': app.ui.arMode = el.dataset.v; saveUI(); render(); break;
+      case 'show-empty': app.ui.showEmpty = !app.ui.showEmpty; saveUI(); render(); break;
       case 'arflat': app.ui.arFlat = el.dataset.v === '1'; saveUI(); render(); break;
       case 'argrp': {
         const k = el.dataset.v; const open = (app.ui.arOpen ||= {});

@@ -34,12 +34,14 @@ export const FIELDS = [
     al: ['depreciation/ amortization', 'depreciation and amortization'] },
   { id: 'unusual', st: 'is', t: 'm', it: 'Oneri (proventi) straordinari',
     sec: ['RestructuringCharges', 'AssetImpairmentCharges'], al: ['unusual expense (income)', 'restructuring charges'] },
+  { id: 'otherOpex', st: 'is', t: 'm', it: 'Altri costi operativi', calc: 1,
+    sec: [], al: ['other operating expenses, total', 'other operating expense'] },
   { id: 'totalOpex', st: 'is', t: 'm', it: 'Costi operativi totali', sum: 1,
-    sec: ['CostsAndExpenses', 'OperatingCostsAndExpenses'], al: ['total operating expense', 'total operating expenses', 'total costs and expenses', 'costs and expenses'] },
+    sec: ['CostsAndExpenses', 'OperatingCostsAndExpenses', 'OperatingExpenses', 'CostsAndExpensesExcludingInterest'], al: ['total operating expense', 'total operating expenses', 'total costs and expenses', 'costs and expenses'] },
   { id: 'operatingIncome', st: 'is', t: 'm', it: 'Reddito operativo (EBIT)', sum: 1,
     sec: ['OperatingIncomeLoss'], al: ['operating income', 'operating income (loss)', 'income from operations', 'operating profit', 'ebit', 'reddito operativo'] },
   { id: 'interestExpense', st: 'is', t: 'm', it: 'Interessi passivi',
-    sec: ['InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt'], al: ['interest expense', 'interest expense, net'] },
+    sec: ['InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt', 'InterestAndDebtExpense', 'InterestExpenseNet', 'InterestExpenseOperating', 'InterestCostsIncurred'], al: ['interest expense', 'interest expense, net'] },
   { id: 'interestNet', st: 'is', t: 'm', it: 'Proventi (oneri) finanziari netti',
     sec: ['NonoperatingIncomeExpense', 'InterestIncomeExpenseNonoperatingNet'],
     al: ['interest inc.(exp.),net-non-op., total', 'interest exp.(inc.),net-operating, total', 'other income (expense), net', 'interest and other income, net'] },
@@ -208,6 +210,17 @@ export function fillDerived(v) {
   if (debtParts.some((x) => x != null)) set('totalDebt', debtParts.reduce((a, b) => a + (b || 0), 0));
   if (g('totalAssets') != null && g('totalEquity') != null) set('totalLiabilities', g('totalAssets') - g('totalEquity'));
   if (g('netIncomeTotal') == null && g('netIncome') != null && g('minorityIs') != null) set('netIncomeTotal', g('netIncome') - g('minorityIs'));
+  // Senza quote di terzi l'utile complessivo coincide con quello del gruppo.
+  if (g('netIncomeTotal') == null && g('netIncome') != null && g('minorityIs') == null) set('netIncomeTotal', g('netIncome'));
+  // Costi operativi totali = ricavi − reddito operativo; "altri" = la parte non spiegata dalle voci standard
+  // (per le società che espongono i costi per natura: personale, carburante, servizi…).
+  if (g('revenue') != null && g('operatingIncome') != null) {
+    set('totalOpex', g('revenue') - g('operatingIncome'));
+    const known = ['costOfRevenue', 'sga', 'rnd', 'daIs', 'unusual'].reduce((a, k) => a + (g(k) || 0), 0);
+    const other = g('totalOpex') - known;
+    if (Math.abs(other) > Math.abs(g('revenue')) * 0.002) set('otherOpex', other);
+  }
+
   if (g('cfNetIncome') == null) set('cfNetIncome', g('netIncomeTotal') ?? g('netIncome'));
   if (g('stockNet') == null && (g('buybacks') != null || g('stockIssued') != null)) set('stockNet', (g('stockIssued') || 0) + (g('buybacks') || 0));
   if (g('cfi') != null && g('capex') != null) set('otherInvesting', g('cfi') - g('capex'));

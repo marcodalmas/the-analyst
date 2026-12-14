@@ -148,6 +148,15 @@ export function mapFacts(json) {
     const y = years[fy];
     if (y.v.longTermDebt == null) { const r = pick({ st: 'bs', t: 'm' }, 'LongTermDebt', y.end); if (r) y.v.longTermDebt = r.v - (y.v.currentLTDebt || 0); }
   }
+  // Interessi passivi esposti solo al netto ("Interest expense, net"): se il netto è negativo, è un onere.
+  if (!useIfrs) for (const fy of Object.keys(years)) {
+    const y = years[fy];
+    if (y.v.interestExpense != null) continue;
+    for (const c of ['InterestIncomeExpenseNonoperatingNet', 'InterestIncomeExpenseNet', 'InterestRevenueExpenseNet']) {
+      const r = pick({ st: 'is', t: 'm' }, c, y.end);
+      if (r) { if (r.v < 0) y.v.interestExpense = -r.v; break; }
+    }
+  }
   // Voci straordinarie o non ricorrenti (importi in milioni, come pubblicati: oneri positivi, proventi positivi).
   if (!useIfrs) for (const fy of Object.keys(years)) {
     const y = years[fy]; const x = {};

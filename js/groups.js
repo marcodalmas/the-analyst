@@ -13,12 +13,16 @@ export const GROUPS = {
   is: [
     G('rev', 'Ricavi', { c: /^(Revenues?|RevenueFromContractWithCustomer\w*|SalesRevenue\w*|RevenuesNetOfInterestExpense|\w*Revenues?)$/, l: /\b(revenues?|net sales|sales|circulation|subscriptions?|advertising)\b/, notL: /\b(cost|expense|deferred|unearned)/, notC: /Cost|Expense|Deferred|Unearned/, h: /^(net )?(revenues?|sales)\b/, tot: true }),
     G('cogs', 'Costi per prodotti e servizi venduti', { c: /^(CostOfRevenue|CostOfGoods\w*|CostOfServices\w*|CostOfGoodsAndServicesSold\w*|CostOfSales|CostDirect\w*|\w*ProductionCosts?\w*|CostOfHomes\w*|CostOfLand\w*)$/, l: /\b(cost of (sales|revenues?|goods|products|services|homes|land)|production costs?|raw materials|wages and benefits|cost of operations)\b/, h: /\b(production costs?|cost of (sales|revenues?|goods))\b/, cost: true }),
+    // Costi per natura (compagnie aeree, servizi, utility…): valgono solo se la riga non sta già sotto un titolo come "Production costs".
+    G('staff', 'Costi del personale', { weak: true, c: /^(LaborAndRelatedExpense|SalariesAndWages|SalariesWagesAndOfficersCompensation|EmployeeBenefitsAndShareBasedCompensation|\w*ProfitSharing\w*|\w*Salaries\w*)$/, l: /\b(salaries|wages|employee (costs|benefits|compensation)|personnel|staff costs|labor|profit sharing)\b/, sec: ['op'], cost: true }),
+    G('fuel', 'Carburante ed energia', { weak: true, c: /(FuelCosts|AircraftFuel|\w*Fuel\w*|Energy\w*Expense|UtilitiesOperatingExpense\w*)/, l: /\b(fuel|energy|electricity|utilities)\b/, sec: ['op'], cost: true }),
+    G('svc', 'Servizi, affitti e manutenzioni', { weak: true, c: /(ContractedServices|LandingFees|AircraftRental|AircraftMaintenance|OperatingLeaseCost|OperatingLeasesRentExpense|\w*Rent\w*Expense|MaintenanceCosts|RepairsAndMaintenance\w*|RegionalCarrier\w*|PassengerCommissions\w*|PassengerService\w*|\w*OutsideRepairs\w*|ProfessionalFees|OccupancyNet)/, l: /\b(contracted services|landing fees|rents?|rentals?|maintenance|outside repairs|regional carrier|commissions|passenger service|professional fees|occupancy|outsourc)/, sec: ['op'], cost: true }),
     G('gp', 'Margine lordo', { key: true, c: /^GrossProfit$/, l: /^gross (profit|margin)\b/ }),
     G('sga', 'Spese commerciali, generali e amministrative', { c: /^(SellingGeneralAndAdministrativeExpense|GeneralAndAdministrativeExpense|SellingAndMarketingExpense|MarketingExpense|AdvertisingExpense|SellingExpense|MarketingAndAdvertisingExpense|OtherSellingGeneralAndAdministrativeExpense|\w*SellingGeneral\w*)$/, l: /\b(selling|general (and|&) administrative|marketing|sales and marketing|promotion|distribution)\b/, h: /\b(selling|general (and|&) administrative)\b/, cost: true }),
     G('rd', 'Ricerca e sviluppo', { c: /^(ResearchAndDevelopmentExpense\w*|\w*ProductDevelopment\w*|\w*Technology\w*Expense)$/, l: /\b(research|product development|technology and development)\b/, cost: true }),
     G('da', 'Ammortamenti', { c: /^(Depreciation\w*|Amortization\w*|DepreciationDepletionAndAmortization|DepreciationAndAmortization|CostDepreciationAmortizationAndDepletion)$/, l: /\b(depreciation|amortization)\b/, notL: /\bexcluding\b|\bexclusive of\b/, cost: true }),
-    G('oneoff', 'Voci non ricorrenti', { c: /(Restructuring|Impairment|Severance|Litigation|LossContingency|GainLossOnSale|GainLossOnDisposition|DisposalGroup|Multiemployer|PensionWithdrawal|AcquisitionRelated|BusinessCombinationAcquisitionRelated|SpecialItem|UnusualOrInfrequent|AssetImpairment|GoodwillImpairment|Settlement)/, l: /\b(restructuring|impairments?|severance|special items?|non-?recurring|one-?time|litigation|settlements?|(gain|loss) on (the )?sales?|(gain|loss) on dispos|write-?downs?|write-?offs?|acquisition-related|transaction costs|multiemployer|withdrawal|headquarters redesign|lease termination)\b/, cost: true }),
-    G('otherop', 'Altri costi e proventi operativi', { c: /^(OtherCostAndExpenseOperating|OtherOperatingIncomeExpenseNet|OtherOperatingIncome|OtherExpenses|OtherCostOfOperatingRevenue)$/, l: /\bother (operating )?(costs?|expenses?|charges)\b|\bother operating\b/, sec: ['op'], cost: true }),
+    G('oneoff', 'Voci non ricorrenti', { c: /(Restructuring|Impairment|Severance|Litigation|LossContingency|GainLossOnSale|GainLossOnDisposition|DisposalGroup|Multiemployer|PensionWithdrawal|AcquisitionRelated|BusinessCombinationAcquisitionRelated|SpecialItem|UnusualOrInfrequent|AssetImpairment|GoodwillImpairment|Settlement)/, l: /\b(restructuring|impairments?|severance|special items?|non-?recurring|one-?time|litigation|settlements?|(gain|loss) on (the )?sales?|(gain|loss) on dispos|write-?downs?|write-?offs?|acquisition-related|transaction costs|multiemployer|withdrawal|headquarters redesign|lease termination|government grants?|special charges)\b/, cost: true }),
+    G('otherop', 'Altri costi e proventi operativi', { c: /^(OtherCostAndExpenseOperating|OtherOperatingIncomeExpenseNet|OtherOperatingIncome|OtherExpenses|OtherCostOfOperatingRevenue)$/, l: /\bother (operating )?(costs?|expenses?|charges)\b|\bother operating\b/, sec: ['op'], fallbackSec: 'op', cost: true }),
     G('opex', 'Totale costi operativi', { key: true, c: /^(CostsAndExpenses|OperatingExpenses|OperatingCostsAndExpenses|BenefitsLossesAndExpenses)$/, l: /^total (operating )?(costs|expenses|costs and expenses|operating costs)\b/ }),
     G('ebit', 'Risultato operativo', { key: true, c: /^OperatingIncomeLoss$/, l: /\b(operating (income|profit|loss|earnings)|income from operations|(loss|income) from operations|operating profit)\b/, notL: /\bnon-?operating\b|before|discontinued/ }),
     G('fin', 'Proventi e oneri finanziari e altri non operativi', { c: /(Interest|InvestmentIncome|Nonoperating|ForeignCurrency|EquityMethod|IncomeLossFromEquityMethod|ExtinguishmentOfDebt|DebtInstrument|GainLossOnInvestments|OtherComponentsOfNetPeriodicBenefit|DefinedBenefitPlanNetPeriodicBenefitCost|PensionIncome)/, l: /\b(interest|investment|non-?operating|other (income|expense)|foreign (currency|exchange)|equity in|joint ventures?|extinguishment|pension|financial (income|expense)|dividend income)\b/, notC: /Noncontrolling|Minority/, notL: /\b(noncontrolling|non-controlling|minority)\b/, sec: ['op', 'nonop'] }),
@@ -112,10 +116,16 @@ function matchGroup(defs, r, sec, head) {
   const byC = (g) => g.c && g.c.test(c) && !(g.notC && g.notC.test(c)) && !(g.notL && g.notL.test(l));
   // 1) concetto: prima le voci chiave, poi le altre
   for (const g of defs) if (g.key && byC(g)) return g;
-  for (const g of defs) if (!g.key && allowed(g) && byC(g)) return g;
+  const byConcept = defs.find((g) => !g.key && allowed(g) && byC(g));
+  if (byConcept && !byConcept.weak) return byConcept;
   // 2) nome della riga
   for (const g of defs) if (g.key && byL(g)) return g;
-  for (const g of defs) if (!g.key && allowed(g) && byL(g)) return g;
+  const lab = defs.find((g) => !g.key && allowed(g) && byL(g));
+  // Una voce "per natura" cede il posto al titolo di gruppo (es. "Wages" sotto "Production costs").
+  const hg = hd ? defs.find((g) => !g.key && !g.weak && allowed(g) && ((g.h && g.h.test(hd)) || (g.l && g.l.test(hd) && !(g.notL && g.notL.test(hd))))) : null;
+  if (byConcept && !hg) return byConcept;
+  if (lab && !(lab.weak && hg)) return lab;
+  if (hg) return hg;
   // 3) titolo di gruppo
   if (hd) for (const g of defs) if (!g.key && allowed(g) && ((g.h && g.h.test(hd)) || (g.l && g.l.test(hd) && !(g.notL && g.notL.test(hd))))) return g;
   return null;
@@ -137,7 +147,7 @@ export function groupAsReported(m, st) {
       prev = null; continue;
     }
     let g = matchGroup(defs, r, sec, head);
-    if (!g && prev && !prev.key && !prev.ps && !prev.sh) g = prev;
+    if (!g && prev && !prev.key && !prev.ps && !prev.sh && !prev.weak) g = prev;
     if (!g) g = defs.find((x) => x.fallbackSec === sec) || defs.find((x) => x.fallback);
     assign.get(g.id).push(r);
     prev = g;
