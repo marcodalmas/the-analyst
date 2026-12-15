@@ -14,8 +14,9 @@ import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, ful
 import * as L from './lock.js';
 import * as X from './export.js';
 import { groupAsReported } from './groups.js';
+import { fillFromAsReported } from './arfill.js';
 
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -98,6 +99,16 @@ async function saveAr(ticker, f) {
   await app.store.put(`ar:${ticker}:${f.acc}`, { ticker, ...f });
 }
 const filingsOf = (ticker) => [...app.st.ar.values()].filter((f) => f.ticker === ticker);
+// Buchi dei riclassificati colmati dai prospetti depositati: calcolati al volo, mai salvati (proprietà non enumerabile).
+const AR_CACHE = new Map();
+function withAr(co) {
+  const fs = filingsOf(co.ticker);
+  const sig = fs.map((f) => f.acc + (f.statements ? Object.keys(f.statements).length : 0)).sort().join(',') + '|' + Object.entries(co.years || {}).map(([fy, y]) => fy + ':' + Object.keys(y.v || {}).length).join(',');
+  let c = AR_CACHE.get(co.ticker);
+  if (!c || c.sig !== sig) { let fill = {}; try { fill = fillFromAsReported(co, fs); } catch (e) { console.warn(e); } c = { sig, fill }; AR_CACHE.set(co.ticker, c); }
+  Object.defineProperty(co, '__ar', { value: c.fill, writable: true, configurable: true, enumerable: false });
+  return co;
+}
 
 // ---------------- Contesto di un'azienda ----------------
 function windowOf(co, A) {
@@ -124,6 +135,7 @@ function valParams(co) {
   return v;
 }
 function ctx(co) {
+  withAr(co);
   const A = analyze(co);
   const { from, to } = windowOf(co, A);
   const mkt = marketOf(co, A);
@@ -341,6 +353,7 @@ function companyView(co, tab) {
   else if (tab === 'documenti') body = docsView(c);
   else if (tab === 'prezzi') body = pricesView(c);
   else body = summaryView(c);
+  if (['bilanci', 'indici', 'valore'].includes(tab) && c.A.years.length) body = oeGapHint(c) + body;
   return h + `<div class="pad wrap">${['documenti', 'depositati', 'relazione'].includes(tab) ? '' : win}${body}</div>`;
 }
 
@@ -390,6 +403,19 @@ function notesCard(co) {
 }
 
 // ---------------- Bilanci riclassificati ----------------
+// Avviso quando mancano gli ingredienti degli owner earnings (flusso operativo, utile, ammortamenti, capex).
+const OE_NEEDS = [['cfNetIncome', 'utile netto'], ['depreciation', 'ammortamenti'], ['cfo', 'flusso operativo'], ['capex', 'capex']];
+function oeGapHint(c) {
+  const { A, from, to, co } = c;
+  const ys = windowYears(A, from, to);
+  const miss = OE_NEEDS.map(([id, l]) => [l, ys.filter((y) => !ok((A.vals[y] || {})[id]))]).filter(([, m]) => m.length);
+  if (!miss.length) return '';
+  const span = (m) => (m.length > 2 && m[m.length - 1] - m[0] === m.length - 1 ? `${m[0]}–${m[m.length - 1]}` : m.join(', '));
+  const hasAr = filingsOf(co.ticker).some((f) => f.statements && f.statements.cf);
+  return `<div class="card warn"><p><strong>Owner earnings incompleti.</strong> Mancano ${miss.map(([l, m]) => `${l} (${span(m)})`).join('; ')}: in quegli anni gli owner earnings non si possono calcolare.
+    ${hasAr ? `L'app ha già provato a ricavarli dai prospetti come depositati senza trovarli. Puoi inserirli a mano in Riclassificati → Rendiconto finanziario (tocca la cella).` : `Di solito succede quando la società usa un codice XBRL tutto suo. Scarica i prospetti in <a href="#/c/${esc(co.ticker)}/depositati">Come depositati</a>: l'app completa da lì le voci mancanti.`}</p></div>`;
+}
+
 function statementsView(c) {
   const { co, A, from, to } = c;
   const st = app.ui.st || 'is'; const mode = app.ui.stMode || 'v';
@@ -404,13 +430,14 @@ function statementsView(c) {
     const cells = ys.map((y) => {
       const yv = A.vals[y] || {}; const v = yv[f.id];
       const raw = co.years[y] || {}; const man = raw.man && raw.man[f.id];
+      const fromAr = (yv.__ar || []).includes(f.id);
       const derived = (yv.__calc || []).includes(f.id) || (!(raw.v && ok(raw.v[f.id])) && ok(v));
       let shown;
       if (mode === 'p' && base && f.t === 'm') {
         const p = incOf(A, y, f.id, base), p0 = incOf(A, y - 1, f.id, base);
         shown = fPct(p) + (f.id !== base && ok(p) && ok(p0) ? ppTag((p - p0) * 100, st === 'is' ? (GOOD_UP.has(f.id) ? 1 : -1) : 0) : '');
       } else shown = cellBy(f.t === 'm' ? 'n' : f.t, v);
-      return `<td class="${derived ? 'der' : ''} ${man ? 'man' : ''}" data-act="cell" data-fy="${y}" data-f="${f.id}">${shown}</td>`;
+      return `<td class="${derived ? 'der' : ''} ${fromAr ? 'arf' : ''} ${man ? 'man' : ''}" ${fromAr ? 'title="Preso dal prospetto come depositato"' : ''} data-act="cell" data-fy="${y}" data-f="${f.id}">${shown}</td>`;
     }).join('');
     const a = metric(A, f.id, from), b = metric(A, f.id, to);
     const delta = showDelta ? `<td class="${sign(b - a)}">${ok(a) && ok(b) && a !== 0 ? fPct((b - a) / Math.abs(a), 0) : '—'}</td>` : '';
@@ -423,7 +450,7 @@ function statementsView(c) {
       <button class="chip ${showDelta ? 'on' : ''}" data-act="delta">Variazione ${from}→${to}</button></div></div>
     <div class="scroll sticky1"><table class="full stmt"><thead><tr><th>${esc(co.cur || '')} mln</th>${showDelta ? '<th>Δ</th>' : ''}${ys.map((y) => `<th><button class="linkbtn" data-act="year-menu" data-fy="${y}">${y}</button><small>${esc(dIt(co.years[y] && co.years[y].end))}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
     ${empty.length ? `<p class="note">Voci non presenti nei bilanci di ${esc(co.ticker)} per questi anni: ${empty.map(esc).join(', ')}.${st === 'is' && empty.includes(F.costOfRevenue.it) && !empty.includes(F.totalOpex.it) ? ' Succede con le società che espongono i costi per natura (personale, carburante, servizi…): li trovi sommati in "Altri costi operativi" e, voce per voce, in "Come depositati".' : ''} <button class="linkbtn" data-act="show-empty">Mostrale per inserire un valore</button></p>` : app.ui.showEmpty ? '<p class="note"><button class="linkbtn" data-act="show-empty">Nascondi le voci vuote</button></p>' : ''}
-    <p class="note">Tocca un valore per correggerlo. <span class="der-s">Corsivo</span> = calcolato dall'app; <span class="man-s">punto</span> = inserito o incollato da te (gli aggiornamenti dalla SEC non lo sovrascrivono). Tocca l'anno per vederne la fonte o eliminarlo.</p>
+    <p class="note">Tocca un valore per correggerlo. <span class="der-s">Corsivo</span> = calcolato dall'app o preso dai prospetti come depositati (sottolineato) quando la SEC non dà la voce con un codice standard; <span class="man-s">punto</span> = inserito o incollato da te (gli aggiornamenti dalla SEC non lo sovrascrivono). Tocca l'anno per vederne la fonte o eliminarlo.</p>
     ${mode === 'p' && base ? `<p class="note">In percentuale ${st === 'is' ? 'dei ricavi' : 'del totale attivo'}; sotto, la variazione in punti percentuali rispetto all'anno prima${st === 'is' ? ' (verde = migliora il margine, rosso = lo peggiora)' : ''}.</p>` : ''}
     <div class="actions">${co.cik ? '<button class="btn light" data-act="sec">Aggiorna dalla SEC</button>' : ''}<button class="btn light" data-act="paste">Incolla una tabella</button><button class="btn light" data-act="add-year">Aggiungi esercizio</button></div></div>
     ${st === 'is' ? costRanking(c) : ''}`;
@@ -644,7 +671,7 @@ function filingModal(co, acc) {
   app.arSel = sel;
   let content = '';
   if (sel.file) content = app.arHtml && app.arHtml.file === sel.file ? reportTable(app.arHtml.p, `${f.form} ${f.fy}`) : '<p class="note">Carico…</p>';
-  else if (sel.key && f.statements[sel.key]) { const k = SEC.scaleFactors(filingsOf(co.ticker), sel.key, anchorOf(analyze(co))).get(f.acc) || 1; content = reportTable(f.statements[sel.key], `${f.form} ${f.fy} — depositato il ${dIt(f.filed)}`, k); }
+  else if (sel.key && f.statements[sel.key]) { const k = SEC.scaleFactors(filingsOf(co.ticker), sel.key, anchorOf(analyze(withAr(co)))).get(f.acc) || 1; content = reportTable(f.statements[sel.key], `${f.form} ${f.fy} — depositato il ${dIt(f.filed)}`, k); }
   const notes = (f.reports || []).filter((r) => !/^Cover|Document and Entity/i.test(r.short));
   return `<div class="mhead"><h2 class="sec">${esc(f.form)} · esercizio ${f.fy}</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
     <div class="chips">${tabs.map((k) => `<button class="chip ${!sel.file && sel.key === k ? 'on' : ''}" data-act="arsel" data-acc="${acc}" data-k="${k}">${esc(f.statements[k].short || k)}</button>`).join('')}</div>
@@ -1382,7 +1409,7 @@ async function onClick(e) {
       case 'snap-del': if (confirm('Eliminare questa valutazione salvata?')) { co.snapshots = (co.snapshots || []).filter((s) => s.id !== el.dataset.id); await saveCo(co); render(); } break;
       case 'snap-note': { const s = (co.snapshots || []).find((x) => x.id === el.dataset.id); const t = prompt('Nota su questa valutazione:', s.note || ''); if (t == null) return; s.note = t.trim(); await saveCo(co); render(); break; }
       case 'x-xlsx': { setBusy('Preparo il file Excel…'); const reps = [...app.st.rep.entries()].filter(([k]) => k.startsWith(co.ticker + ':')).map(([, v]) => v); const blob = await X.companyWorkbook(ctx(co), filingsOf(co.ticker), reps); X.download(X.fileName(co, 'xlsx'), blob); setBusy(null); break; }
-      case 'x-csv': X.download(X.fileName(co, 'csv'), new Blob([X.statementsCSV(co, analyze(co))], { type: 'text/csv;charset=utf-8' })); break;
+      case 'x-csv': X.download(X.fileName(co, 'csv'), new Blob([X.statementsCSV(co, analyze(withAr(co)))], { type: 'text/csv;charset=utf-8' })); break;
       case 'x-json': {
         const recs = (await app.store.rawAll()).filter((r) => !r.deleted && (r.id === 'co:' + co.ticker || r.id.startsWith(`ar:${co.ticker}:`) || r.id.startsWith(`rep:${co.ticker}:`))).map(({ dirty, ...r }) => r);
         X.download(X.fileName(co, 'json'), new Blob([JSON.stringify(X.companyExport(co.ticker, recs))], { type: 'application/json' })); break;

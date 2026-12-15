@@ -248,7 +248,13 @@ export function yearValues(co, fy) {
   const auto = (co.auto && co.auto[fy]) || {};
   const v = { ...y.v };
   for (const [k, x] of Object.entries(auto)) if (v[k] == null && x != null) v[k] = x;
-  return fillDerived(v);
+  // Voci mancanti ricavate dai prospetti come depositati (proprietà non salvata, vedi app.js).
+  const ar = (co.__ar && co.__ar[fy]) || {};
+  const fromAr = [];
+  for (const [k, x] of Object.entries(ar)) if (v[k] == null && x != null) { v[k] = x; fromAr.push(k); }
+  const out = fillDerived(v);
+  if (fromAr.length) out.__ar = fromAr;
+  return out;
 }
 
 export const sortedYears = (co) => Object.keys(co.years || {}).map(Number).sort((a, b) => a - b);

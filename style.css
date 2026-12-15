@@ -531,3 +531,6 @@ table.grouped tr.sub td:first-child { padding-left: 26px; }
 table.grouped tr.grp.solo { cursor: default; }
 table.grouped td:first-child { min-width: 230px; }
 @media (max-width: 600px) { table.grouped td:first-child { min-width: 165px; } }
+td.arf { text-decoration: underline dotted #9aa5ad; text-underline-offset: 3px; }
+.card.warn { border-left: 3px solid #b5802a; background: #fbf6ec; }
+.card.warn p { margin: 0; font-size: 13px; line-height: 1.5; }
