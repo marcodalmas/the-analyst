@@ -56,7 +56,7 @@ AI: usa il fornitore e la chiave di The Ledger, oppure altri scelti in Impostazi
 - **Dollar test** = Δ capitalizzazione / utili trattenuti, calcolati negli anni dopo il primo del periodo.
 - **Crescita stabile** automatica: CAGR positivo e al massimo un calo ogni 5 anni. Puoi sempre decidere tu con Sì/No.
 - **Valore intrinseco**: identico al foglio. Owner earnings di partenza: la media del periodo, l'ultimo anno oppure un valore a mano. Tasso: Treasury 30 anni, Ke o altro. I risultati di Lennar e NYT tornano con quelli dei fogli.
-- **Nessun dato inventato.** Una voce calcolata (corsivo) esiste solo se la formula è esatta e ci sono tutte le voci che usa: una voce mancante non vale mai zero. Se manca qualcosa la cella dice **n.c.** (non calcolabile) e, toccandola, quale voce manca. Medie e somme del periodo si calcolano solo se ci sono tutti gli anni. Quando i dati SEC standard non hanno una voce, l'app può proporti le righe esatte del 10-K depositato: le usa solo se le confermi, e le registra come valori tuoi con il riferimento al deposito.
+- **Nessun dato inventato.** Una voce calcolata esiste solo se la formula è esatta e ci sono tutte le voci che usa: una voce mancante non vale mai zero. Se manca qualcosa la cella dice **n.c.** (non calcolabile) e, toccandola, quale voce manca. Medie e somme del periodo si calcolano solo se ci sono tutti gli anni. Quando i dati SEC standard non hanno una voce, l'app può proporti le righe esatte del 10-K depositato: le usa solo se le confermi, e le registra come valori tuoi con il riferimento al deposito.
 - I valori che inserisci o incolli (con il punto blu) non vengono sovrascritti dagli aggiornamenti SEC.
 
 ## Relazione annuale con il tuo abbonamento Claude o ChatGPT

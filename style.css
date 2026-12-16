@@ -395,10 +395,10 @@ table.stmt td, table.stmt th { padding: 7px 8px; }
 table.stmt tr.sum td { font-weight: 700; border-bottom: 1px solid #cfcbc1; }
 table.stmt td[data-act] { cursor: pointer; }
 table.stmt td[data-act]:hover { background: #f4f2ec; }
-td.der { font-style: italic; color: var(--muted2); }
+
 td.man { position: relative; }
 td.man::after { content: ''; position: absolute; top: 6px; right: 2px; width: 5px; height: 5px; border-radius: 3px; background: var(--blue); }
-.der-s { font-style: italic; }
+
 .man-s::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: var(--blue); margin-right: 4px; vertical-align: 1px; }
 table.stmt tr.h td { font-weight: 700; padding-top: 12px; background: #fff; color: var(--ink); font-size: 12px; }
 table.stmt.ar td:first-child { font-size: 12.5px; }

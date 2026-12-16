@@ -16,7 +16,7 @@ import * as X from './export.js';
 import { groupAsReported } from './groups.js';
 import { proposeFromAsReported } from './arfill.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -465,7 +465,7 @@ function statementsView(c) {
       <button class="chip ${showDelta ? 'on' : ''}" data-act="delta">Variazione ${from}→${to}</button></div></div>
     <div class="scroll sticky1"><table class="full stmt"><thead><tr><th>${esc(co.cur || '')} mln</th>${showDelta ? '<th>Δ</th>' : ''}${ys.map((y) => `<th><button class="linkbtn" data-act="year-menu" data-fy="${y}">${y}</button><small>${esc(dIt(co.years[y] && co.years[y].end))}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
     ${empty.length ? `<p class="note">Voci non presenti nei bilanci di ${esc(co.ticker)} per questi anni: ${empty.map(esc).join(', ')}.${st === 'is' && empty.includes(F.costOfRevenue.it) && !empty.includes(F.totalOpex.it) ? ' Succede con le società che espongono i costi per natura (personale, carburante, servizi…): li trovi sommati in "Altri costi operativi" e, voce per voce, in "Come depositati".' : ''} <button class="linkbtn" data-act="show-empty">Mostrale per inserire un valore</button></p>` : app.ui.showEmpty ? '<p class="note"><button class="linkbtn" data-act="show-empty">Nascondi le voci vuote</button></p>' : ''}
-    <p class="note">Tocca un valore per correggerlo. <span class="der-s">Corsivo</span> = calcolato dall'app con una formula esatta, solo se ci sono tutte le voci (tieni il puntatore sopra per vederla); <span class="nc">n.c.</span> = non calcolabile, manca una voce (il puntatore dice quale); — = voce non presente nel bilancio; <span class="man-s">punto</span> = inserito o incollato da te (gli aggiornamenti dalla SEC non lo sovrascrivono). Tocca l'anno per vederne la fonte o eliminarlo.</p>
+    <p class="note">Tocca un valore per vedere da dove viene (bilancio, inserito da te o formula esatta con tutte le voci) e per correggerlo. <span class="nc">n.c.</span> = non calcolabile, manca una voce (toccalo per sapere quale); — = voce non presente nel bilancio; <span class="man-s">punto</span> = inserito o incollato da te (gli aggiornamenti dalla SEC non lo sovrascrivono). Tocca l'anno per vederne la fonte o eliminarlo.</p>
     ${mode === 'p' && base ? `<p class="note">In percentuale ${st === 'is' ? 'dei ricavi' : 'del totale attivo'}; sotto, la variazione in punti percentuali rispetto all'anno prima${st === 'is' ? ' (verde = migliora il margine, rosso = lo peggiora)' : ''}.</p>` : ''}
     <div class="actions">${co.cik ? '<button class="btn light" data-act="sec">Aggiorna dalla SEC</button>' : ''}<button class="btn light" data-act="paste">Incolla una tabella</button><button class="btn light" data-act="add-year">Aggiungi esercizio</button></div></div>
     ${st === 'is' ? costRanking(c) : ''}`;
@@ -602,7 +602,8 @@ function asReportedView(c) {
         return ps ? fPs(val) : fNum(val);
       };
       const cell = (r, y) => cellV(r.v[y], r.v[y - 1], y, { ps: r.ps, sh: r.sh, isRev: r === rev, cost: isCostRow(r) });
-      const derCls = (r, y) => (r.src[y] && !r.src[y].own && mode === 'orig' ? 'der' : '');
+      const fsAll = filingsOf(co.ticker);
+      const derCls = (r, y) => { const s0 = r.src[y]; if (!s0) return ''; const f = fsAll.find((x) => x.acc === s0.acc); return `" title="${f ? `Dal ${esc(f.form)} ${f.fy} depositato il ${dIt(f.filed)}` : ''}`; };
       let body;
       if (groups) {
         const open = app.ui.arOpen || {};
@@ -620,7 +621,7 @@ function asReportedView(c) {
         <div class="scroll sticky1"><table class="full stmt ar ${groups ? 'grouped' : ''}"><thead><tr><th>${esc(co.cur || '')} ${pct ? '% ricavi' : 'mln'}</th>${ys.map((y) => `<th>${y}</th>`).join('')}</tr></thead><tbody>
         ${body}</tbody></table></div>
         ${st === 'is' && app.ui.arPct && !rev ? '<p class="err">Non trovo la riga dei ricavi in questo prospetto.</p>' : ''}
-        <p class="note">${groups ? `Voci di sintesi uguali per tutti gli anni, assegnate dall'app in base al codice XBRL e al nome di ogni riga; dentro ogni voce le righe con i nomi usati dalla società in ciascun anno. Il valore della voce è il totale riportato nel bilancio o, se manca, la somma delle sue righe (Σ). ` : 'Voci e ordine come nei 10-K della società. '}"Come pubblicati": ogni anno con i numeri del suo deposito (in corsivo i valori presi da un deposito successivo perché quello dell'anno manca). "Ultimi riesposti": i numeri più recenti, dopo eventuali correzioni o riclassifiche. Importi in milioni, per azione in unità.</p>`;
+        <p class="note">${groups ? `Voci di sintesi uguali per tutti gli anni, assegnate dall'app in base al codice XBRL e al nome di ogni riga; dentro ogni voce le righe con i nomi usati dalla società in ciascun anno. Il valore della voce è il totale riportato nel bilancio o, se manca, la somma delle sue righe (Σ). ` : 'Voci e ordine come nei 10-K della società. '}"Come pubblicati": ogni anno con i numeri del suo deposito (se il deposito dell'anno non c'è, il numero viene da quello successivo: tieni il puntatore sulla cella per vedere quale). "Ultimi riesposti": i numeri più recenti, dopo eventuali correzioni o riclassifiche. Importi in milioni, per azione in unità.</p>`;
       if (st === 'is' && groups && rev) extraCard = arGroupRanking(groups, m.years, rev);
       else if (st === 'is' && rev) extraCard = arCostRanking(m, rev);
     } else table = '<p class="note">Nessun prospetto scaricato. Scaricali qui sotto.</p>';
