@@ -7,7 +7,8 @@ const ok = (x) => x != null && Number.isFinite(x);
 const div = (a, b) => (ok(a) && ok(b) && b !== 0 ? a / b : null);
 const sub = (a, b) => (ok(a) && ok(b) ? a - b : null);
 const abs = (a) => (ok(a) ? Math.abs(a) : null);
-const sum0 = (...xs) => (xs.some(ok) ? xs.reduce((s, x) => s + (ok(x) ? x : 0), 0) : null);
+// Somma: solo se ci sono tutte le voci (una voce mancante non vale zero).
+const sum0 = (...xs) => (xs.every(ok) ? xs.reduce((s, x) => s + x, 0) : null);
 
 export const DEFAULTS = {
   taxRate: 0.25,          // per il NOPAT del ROIC, come nel foglio
@@ -46,15 +47,15 @@ export const RATIOS = [
   { id: 'quickRatio', grp: 'Liquidità', it: 'Quick ratio (liquidità + crediti / pass. correnti)', fmt: 'x', f: (y) => div(sum0(y.cashAndSTI, y.receivables), y.totalCurrentLiabilities) },
   { id: 'cashRatio', grp: 'Liquidità', it: 'Liquidità immediata (liquidità / pass. correnti)', fmt: 'x', thr: { op: '>=', v: 0.2 }, f: (y) => div(y.cashAndSTI, y.totalCurrentLiabilities) },
   { id: 'nwc', grp: 'Liquidità', it: 'Capitale circolante netto', fmt: 'm', thr: { op: '>=', v: 0 }, f: (y) => sub(y.totalCurrentAssets, y.totalCurrentLiabilities) },
-  { id: 'nfpShort', grp: 'Liquidità', it: 'PFN a breve (liquidità − debiti fin. a breve)', fmt: 'm', thr: { op: '>=', v: 0 }, f: (y) => sub(y.cashAndSTI, sum0(y.shortTermDebt, y.currentLTDebt) ?? 0) },
-  { id: 'nfp', grp: 'Liquidità', it: 'PFN (liquidità − debiti finanziari)', fmt: 'm', thr: { op: '>=', v: 0 }, f: (y) => sub(y.cashAndSTI, y.totalDebt ?? 0) },
+  { id: 'nfpShort', grp: 'Liquidità', it: 'PFN a breve (liquidità − debiti fin. a breve)', fmt: 'm', thr: { op: '>=', v: 0 }, f: (y) => sub(y.cashAndSTI, sum0(y.shortTermDebt, y.currentLTDebt)) },
+  { id: 'nfp', grp: 'Liquidità', it: 'PFN (liquidità − debiti finanziari)', fmt: 'm', thr: { op: '>=', v: 0 }, f: (y) => sub(y.cashAndSTI, y.totalDebt) },
   // Solidità
-  { id: 'leverage', grp: 'Solidità', it: 'PFN / patrimonio', fmt: 'x', f: (y) => div(sub(y.cashAndSTI, y.totalDebt ?? 0), y.totalEquity) },
+  { id: 'leverage', grp: 'Solidità', it: 'PFN / patrimonio', fmt: 'x', f: (y) => div(sub(y.cashAndSTI, y.totalDebt), y.totalEquity) },
   { id: 'liabToEquity', grp: 'Solidità', it: 'Passività totali / patrimonio', fmt: 'x', thr: { op: '<=', v: 0.5 }, f: (y) => div(y.totalLiabilities, y.totalEquity) },
   { id: 'grahamRatio', grp: 'Solidità', it: 'Graham ratio (debiti a lungo / (patrimonio + debiti a lungo))', fmt: 'x', thr: { op: '<=', v: 0.5 }, f: (y) => div(y.longTermDebt, sum0(y.longTermDebt, y.totalEquity)) },
   { id: 'debtToEquity', grp: 'Solidità', it: 'Debiti finanziari / patrimonio', fmt: 'x', f: (y) => div(y.totalDebt, y.totalEquity) },
   { id: 'debtToAssets', grp: 'Solidità', it: 'Debiti finanziari / attività', fmt: 'x', f: (y) => div(y.totalDebt, y.totalAssets) },
-  { id: 'netDebtEbitda', grp: 'Solidità', it: 'Debito netto / EBITDA', fmt: 'x', f: (y) => div(sub(y.totalDebt ?? 0, y.cashAndSTI), sum0(y.operatingIncome, y.depreciation)) },
+  { id: 'netDebtEbitda', grp: 'Solidità', it: 'Debito netto / EBITDA', fmt: 'x', f: (y) => div(sub(y.totalDebt, y.cashAndSTI), sum0(y.operatingIncome, y.depreciation)) },
   { id: 'equityToNca', grp: 'Solidità', it: 'Patrimonio / attività non correnti', fmt: 'x', thr: { op: '>=', v: 0.5 }, f: (y) => div(y.totalEquity, sub(y.totalAssets, y.totalCurrentAssets)) },
   { id: 'equityRatio', grp: 'Solidità', it: 'Patrimonio / attività', fmt: 'pct', f: (y) => div(y.totalEquity, y.totalAssets) },
   { id: 'clRatio', grp: 'Solidità', it: 'Passività correnti / attività', fmt: 'pct', f: (y) => div(y.totalCurrentLiabilities, y.totalAssets) },
@@ -65,8 +66,8 @@ export const RATIOS = [
   { id: 'growthCapex', grp: 'Flussi e owner earnings', it: 'Capex di crescita (capex − mantenimento)', fmt: 'm', f: (y) => sub(abs(y.capex), y.maintCapex) },
   { id: 'growthCapexRatio', grp: 'Flussi e owner earnings', it: 'Capex di crescita / capex', fmt: 'pct', f: (y) => div(sub(abs(y.capex), y.maintCapex), abs(y.capex)) },
   { id: 'oePrud', grp: 'Flussi e owner earnings', it: 'Owner earnings prudenziali (flusso operativo − capex)', fmt: 'm', thr: { op: '>', v: 0 }, f: (y) => oePrud(y) },
-  { id: 'oeEst', grp: 'Flussi e owner earnings', it: 'Owner earnings stimati (utile + ammort. + non monetarie + Δ circolante − capex mant.)', fmt: 'm', thr: { op: '>', v: 0 }, f: (y) => oeEst(y) },
-  { id: 'oePs', grp: 'Flussi e owner earnings', it: 'Owner earnings stimati per azione', fmt: 'ps', f: (y) => div(oeEst(y), y.dilutedShares ?? y.sharesOutstanding) },
+  { id: 'oeEst', grp: 'Flussi e owner earnings', it: 'Owner earnings (flusso operativo − capex di mantenimento)', fmt: 'm', thr: { op: '>', v: 0 }, f: (y) => oeEst(y) },
+  { id: 'oePs', grp: 'Flussi e owner earnings', it: 'Owner earnings per azione (azioni diluite)', fmt: 'ps', f: (y) => div(oeEst(y), y.dilutedShares) },
   { id: 'fcfMargin', grp: 'Flussi e owner earnings', it: 'Free cash flow / ricavi', fmt: 'pct', f: (y) => div(oePrud(y), y.revenue) },
   // Dividendi e utili trattenuti
   { id: 'dividends', grp: 'Dividendi e utili', it: 'Dividendi pagati', fmt: 'm', thr: { op: '>', v: 0 }, f: (y) => dividends(y) },
@@ -86,13 +87,13 @@ export const RATIOS = [
 export const RATIO = Object.fromEntries(RATIOS.map((r) => [r.id, r]));
 
 function eps(y) { return ok(y.epsNormalized) ? y.epsNormalized : ok(y.epsDiluted) ? y.epsDiluted : null; }
-function tangible(y) { return ok(y.totalEquity) ? y.totalEquity - (y.goodwill || 0) - (y.intangibles || 0) : null; }
+function tangible(y) { return ok(y.totalEquity) && ok(y.goodwill) && ok(y.intangibles) ? y.totalEquity - y.goodwill - y.intangibles : null; }
 function dividends(y) { return ok(y.dividendsPaid) ? -y.dividendsPaid : null; }
 function oePrud(y) { return ok(y.cfo) && ok(y.capex) ? y.cfo + y.capex : null; }
-function oeEst(y) {
-  if (!ok(y.cfNetIncome) || !ok(y.depreciation)) return null;
-  return y.cfNetIncome + y.depreciation + (y.nonCashItems || 0) + (y.changesWC || 0) - (y.maintCapex ?? 0);
-}
+// Owner earnings = utile + ammortamenti + altre poste non monetarie + variazione del circolante − capex di mantenimento.
+// I primi quattro termini sommati sono, per costruzione del rendiconto, il flusso di cassa operativo: si usa quello,
+// che è un totale depositato, invece di ricostruirlo. Serve il capex di mantenimento (tuo o con la tua regola).
+function oeEst(y) { return ok(y.cfo) && ok(y.maintCapex) ? y.cfo - y.maintCapex : null; }
 function growth(a, b) { return ok(a) && ok(b) && b !== 0 ? (a - b) / Math.abs(b) : null; }
 
 export function passes(thr, v) {
@@ -107,16 +108,25 @@ export function passes(thr, v) {
 export function analyze(co, opts = {}) {
   const o = { ...DEFAULTS, ...(co.settings || {}), ...opts };
   const years = sortedYears(co);
-  const vals = {}, ratios = {};
+  const vals = {}, ratios = {}, miss = {};
   years.forEach((fy, i) => {
     const y = yearValues(co, fy);
     const p = i > 0 && years[i - 1] === fy - 1 ? yearValues(co, years[i - 1]) : null;
     vals[fy] = y;
     const r = {};
-    for (const R of RATIOS) { try { const v = R.f(y, p, o); r[R.id] = ok(v) ? v : null; } catch { r[R.id] = null; } }
-    ratios[fy] = r;
+    const m = {};
+    for (const R of RATIOS) {
+      // Si registra quali voci la formula ha cercato senza trovarle, per dire perché non si può calcolare.
+      const lack = new Set();
+      const spy = (obj, tag) => (obj ? new Proxy(obj, { get: (t, k) => { const x = t[k]; if (typeof k === 'string' && !k.startsWith('__') && (x == null || (typeof x === 'number' && !Number.isFinite(x)))) lack.add(tag + k); return x; } }) : obj);
+      let v = null;
+      try { v = R.f(spy(y, ''), p ? spy(p, 'prev:') : p, o); } catch { v = null; }
+      r[R.id] = ok(v) ? v : null;
+      if (!ok(v)) m[R.id] = p || !R.f.length || R.f.length < 2 ? [...lack] : [...lack, 'prev:anno precedente'];
+    }
+    ratios[fy] = r; miss[fy] = m;
   });
-  return { years, vals, ratios, o };
+  return { years, vals, ratios, miss, o };
 }
 
 /** Anni compresi nella finestra [from, to] (estremi inclusi). */
@@ -134,12 +144,19 @@ export function cagr(A, id, from, to) {
   if (!ok(a) || !ok(b) || a <= 0 || b <= 0 || n <= 0) return null;
   return Math.pow(b / a, 1 / n) - 1;
 }
+// Media e somma: solo se TUTTI gli anni della finestra hanno il valore. Altrimenti null (vedi gapYears).
+const span = (from, to) => { const r = []; for (let y = from; y <= to; y++) r.push(y); return r; };
+export function gapYears(A, id, from, to, skipFirst = false) {
+  return span(from, to).filter((y) => !(skipFirst && y === from) && !ok(metric(A, id, y)));
+}
 export function avg(A, id, from, to) {
-  const xs = windowYears(A, from, to).map((y) => metric(A, id, y)).filter(ok);
-  return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
+  if (from == null || to == null || gapYears(A, id, from, to).length) return null;
+  const xs = span(from, to).map((y) => metric(A, id, y));
+  return xs.reduce((s, x) => s + x, 0) / xs.length;
 }
 export function sumW(A, id, from, to, skipFirst = false) {
-  const xs = windowYears(A, from, to).filter((y) => !(skipFirst && y === from)).map((y) => metric(A, id, y)).filter(ok);
+  if (from == null || to == null || gapYears(A, id, from, to, skipFirst).length) return null;
+  const xs = span(from, to).filter((y) => !(skipFirst && y === from)).map((y) => metric(A, id, y));
   return xs.length ? xs.reduce((s, x) => s + x, 0) : null;
 }
 // Cali da un anno all'altro nella finestra.
@@ -192,9 +209,9 @@ export function checklist(co, A, from, to, mkt, iv) {
   add({ id: 'peLast', it: `P/E sull’EPS ${last}`, cond: `${o.peLast[0]} – ${o.peLast[1]}`, v: peL, fmt: 'x', ok: null, band: band(peL, ...o.peLast) });
   // Dollar test: quanto valore di mercato ha creato ogni dollaro di utili trattenuti (anni dopo il primo della finestra).
   const dMcap = sub(metric(A, 'marketCap', to), metric(A, 'marketCap', from));
-  const retained = sub(sumW(A, 'netIncome', from, to, true), sumW(A, 'dividends', from, to, true) ?? 0);
+  const retained = sub(sumW(A, 'netIncome', from, to, true), sumW(A, 'dividends', from, to, true));
   const dPrice = sub(metric(A, 'priceEnd', to), metric(A, 'priceEnd', from));
-  const sumEps = sumW(A, 'eps', from, to, true), sumDps = sumW(A, 'dps', from, to, true) ?? 0;
+  const sumEps = sumW(A, 'eps', from, to, true), sumDps = sumW(A, 'dps', from, to, true);
   const retPs = sub(sumEps, sumDps);
   add({ id: 'dollar', it: `Dollar test ${from}–${to}`, cond: '> 1', v: div(dMcap, retained), fmt: 'x', ok: gt(div(dMcap, retained), 1), note: 'Δ capitalizzazione / utili trattenuti' });
   add({ id: 'dollarPs', it: `Dollar test per azione ${from}–${to}`, cond: '> 1', v: div(dPrice, retPs), fmt: 'x', ok: gt(div(dPrice, retPs), 1), note: 'Δ prezzo / (Σ EPS − Σ dividendi)' });

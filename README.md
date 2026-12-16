@@ -52,11 +52,12 @@ AI: usa il fornitore e la chiave di The Ledger, oppure altri scelti in Impostazi
 - **Periodo libero**: scegli dal–al (5, 10, 15, 20 anni o tutti). Medie, CAGR, dollar test, TSR e checklist si ricalcolano su quel periodo.
 - **CAGR** su (ultimo anno − primo anno) intervalli. Nel foglio 6 bilanci erano divisi per 6, ma gli anni di crescita sono 5.
 - **PFN** = liquidità e investimenti a breve − debiti finanziari totali (positiva = cassa netta). Nel foglio Lennar la formula puntava ai crediti commerciali meno le azioni privilegiate.
-- **Owner earnings stimati** = utile + ammortamenti + poste non monetarie + Δ capitale circolante − capex di mantenimento, come nel modello vuoto. Il capex di mantenimento parte dagli ammortamenti e si può cambiare anno per anno (Riclassificati → Dati di mercato).
+- **Owner earnings** = flusso di cassa operativo − capex di mantenimento. Utile + ammortamenti + poste non monetarie + Δ circolante è, per costruzione del rendiconto, il flusso operativo depositato: l'app usa quel totale invece di ricostruirlo. Il capex di mantenimento non è una voce di bilancio: lo inserisci tu anno per anno (Riclassificati → Dati di mercato) oppure scegli, per quel titolo, la regola "uguale agli ammortamenti".
 - **Dollar test** = Δ capitalizzazione / utili trattenuti, calcolati negli anni dopo il primo del periodo.
 - **Crescita stabile** automatica: CAGR positivo e al massimo un calo ogni 5 anni. Puoi sempre decidere tu con Sì/No.
 - **Valore intrinseco**: identico al foglio. Owner earnings di partenza: la media del periodo, l'ultimo anno oppure un valore a mano. Tasso: Treasury 30 anni, Ke o altro. I risultati di Lennar e NYT tornano con quelli dei fogli.
-- I valori che inserisci o incolli (con il punto blu) non vengono sovrascritti dagli aggiornamenti SEC. I valori in corsivo sono calcolati dall'app.
+- **Nessun dato inventato.** Una voce calcolata (corsivo) esiste solo se la formula è esatta e ci sono tutte le voci che usa: una voce mancante non vale mai zero. Se manca qualcosa la cella dice **n.c.** (non calcolabile) e, toccandola, quale voce manca. Medie e somme del periodo si calcolano solo se ci sono tutti gli anni. Quando i dati SEC standard non hanno una voce, l'app può proporti le righe esatte del 10-K depositato: le usa solo se le confermi, e le registra come valori tuoi con il riferimento al deposito.
+- I valori che inserisci o incolli (con il punto blu) non vengono sovrascritti dagli aggiornamenti SEC.
 
 ## Relazione annuale con il tuo abbonamento Claude o ChatGPT
 

@@ -3,8 +3,8 @@
 
 import { Store } from './store.js';
 import { Sync } from './sync.js';
-import { FIELDS, F, STATEMENTS, byStatement, sortedYears, yearValues } from './schema.js';
-import { analyze, RATIOS, RATIO, checklist, valuation, VAL_DEFAULTS, oeSuggestions, cagr, avg, metric, passes, windowYears } from './calc.js';
+import { FIELDS, F, STATEMENTS, byStatement, sortedYears, yearValues, FORMULAS } from './schema.js';
+import { analyze, RATIOS, RATIO, checklist, valuation, VAL_DEFAULTS, oeSuggestions, cagr, avg, metric, passes, windowYears, gapYears } from './calc.js';
 import { parseTable, toYearValues, parseNum } from './paste.js';
 import * as SEC from './sec.js';
 import * as M from './market.js';
@@ -14,9 +14,9 @@ import { SECTIONS, generateSection, sourceFor, estimateChars, translateFull, ful
 import * as L from './lock.js';
 import * as X from './export.js';
 import { groupAsReported } from './groups.js';
-import { fillFromAsReported } from './arfill.js';
+import { proposeFromAsReported } from './arfill.js';
 
-const VERSION = '1.6.2';
+const VERSION = '1.7.0';
 const root = document.getElementById('root');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ok = (x) => x != null && Number.isFinite(x);
@@ -99,16 +99,6 @@ async function saveAr(ticker, f) {
   await app.store.put(`ar:${ticker}:${f.acc}`, { ticker, ...f });
 }
 const filingsOf = (ticker) => [...app.st.ar.values()].filter((f) => f.ticker === ticker);
-// Buchi dei riclassificati colmati dai prospetti depositati: calcolati al volo, mai salvati (proprietà non enumerabile).
-const AR_CACHE = new Map();
-function withAr(co) {
-  const fs = filingsOf(co.ticker);
-  const sig = fs.map((f) => f.acc + (f.statements ? Object.keys(f.statements).length : 0)).sort().join(',') + '|' + Object.entries(co.years || {}).map(([fy, y]) => fy + ':' + Object.keys(y.v || {}).length).join(',');
-  let c = AR_CACHE.get(co.ticker);
-  if (!c || c.sig !== sig) { let fill = {}; try { fill = fillFromAsReported(co, fs); } catch (e) { console.warn(e); } c = { sig, fill }; AR_CACHE.set(co.ticker, c); }
-  Object.defineProperty(co, '__ar', { value: c.fill, writable: true, configurable: true, enumerable: false });
-  return co;
-}
 
 // ---------------- Contesto di un'azienda ----------------
 function windowOf(co, A) {
@@ -123,7 +113,7 @@ function marketOf(co, A) {
   const q = M.getQuote(co.ticker);
   const last = A.years.length ? A.vals[A.years[A.years.length - 1]] : {};
   const price = q && q.price ? q.price : (co.price && co.price.v) || null;
-  const shares = (q && q.shares) || (last && (last.sharesOutstanding || last.dilutedShares)) || null;
+  const shares = (q && q.shares) || (last && last.sharesOutstanding) || null;
   const marketCap = q && q.mcap ? q.mcap : ok(price) && ok(shares) ? price * shares : null;
   return { price, shares, marketCap, q, manual: !(q && q.price) && !!(co.price && co.price.v) };
 }
@@ -135,7 +125,6 @@ function valParams(co) {
   return v;
 }
 function ctx(co) {
-  withAr(co);
   const A = analyze(co);
   const { from, to } = windowOf(co, A);
   const mkt = marketOf(co, A);
@@ -353,7 +342,7 @@ function companyView(co, tab) {
   else if (tab === 'documenti') body = docsView(c);
   else if (tab === 'prezzi') body = pricesView(c);
   else body = summaryView(c);
-  if (['bilanci', 'indici', 'valore'].includes(tab) && c.A.years.length) body = oeGapHint(c) + body;
+  if (['bilanci', 'indici', 'valore'].includes(tab) && c.A.years.length) body = oeGapHint(c, tab) + body;
   return h + `<div class="pad wrap">${['documenti', 'depositati', 'relazione'].includes(tab) ? '' : win}${body}</div>`;
 }
 
@@ -403,17 +392,41 @@ function notesCard(co) {
 }
 
 // ---------------- Bilanci riclassificati ----------------
-// Avviso quando mancano gli ingredienti degli owner earnings (flusso operativo, utile, ammortamenti, capex).
-const OE_NEEDS = [['cfNetIncome', 'utile netto'], ['depreciation', 'ammortamenti'], ['cfo', 'flusso operativo'], ['capex', 'capex']];
-function oeGapHint(c) {
+// Owner earnings = flusso operativo − capex di mantenimento. Se manca qualcosa l'app lo dice e propone,
+// con il riferimento esatto al 10-K, i numeri che trova nei prospetti depositati: li usa solo se li confermi.
+const OE_NEEDS = [['cfo', 'flusso di cassa operativo'], ['maintCapex', 'capex di mantenimento']];
+function oeGapHint(c, tab) {
   const { A, from, to, co } = c;
   const ys = windowYears(A, from, to);
-  const miss = OE_NEEDS.map(([id, l]) => [l, ys.filter((y) => !ok((A.vals[y] || {})[id]))]).filter(([, m]) => m.length);
-  if (!miss.length) return '';
+  const rule = co.settings && co.settings.maintRule;
+  const lacking = (id) => ys.filter((y) => !ok((A.vals[y] || {})[id]));
   const span = (m) => (m.length > 2 && m[m.length - 1] - m[0] === m.length - 1 ? `${m[0]}–${m[m.length - 1]}` : m.join(', '));
-  const hasAr = filingsOf(co.ticker).some((f) => f.statements && f.statements.cf);
-  return `<div class="card warn"><p><strong>Owner earnings incompleti.</strong> Mancano ${miss.map(([l, m]) => `${l} (${span(m)})`).join('; ')}: in quegli anni gli owner earnings non si possono calcolare.
-    ${hasAr ? `L'app ha già provato a ricavarli dai prospetti come depositati senza trovarli. Puoi inserirli a mano in Riclassificati → Rendiconto finanziario (tocca la cella).` : `Di solito succede quando la società usa un codice XBRL tutto suo. Scarica i prospetti in <a href="#/c/${esc(co.ticker)}/depositati">Come depositati</a>: l'app completa da lì le voci mancanti.`}</p></div>`;
+  const missCfo = lacking('cfo'), missMaint = lacking('maintCapex');
+  const ruleChips = `<div class="chips"><button class="chip ${!rule ? 'on' : ''}" data-act="maint-rule" data-v="">Lo inserisco io, anno per anno</button><button class="chip ${rule === 'dep' ? 'on' : ''}" data-act="maint-rule" data-v="dep">Uguale agli ammortamenti (regola mia)</button></div>`;
+  if (!missCfo.length && !missMaint.length) {
+    if (tab !== 'valore') return '';
+    return `<details class="card readmore"><summary>Capex di mantenimento: ${rule === 'dep' ? 'uguale agli ammortamenti (regola scelta da te)' : 'inserito da te'}</summary>${ruleChips}</details>`;
+  }
+  const need = [...(missCfo.length ? ['cfo'] : []), ...(missMaint.length && rule === 'dep' ? ['depreciation'] : [])];
+  const missDep = rule === 'dep' ? lacking('depreciation') : [];
+  const props = need.length ? proposeFromAsReported(co, filingsOf(co.ticker), need) : {};
+  app.props = { ticker: co.ticker, props };
+  const fs = filingsOf(co.ticker);
+  const accTxt = (acc) => { const f = fs.find((x) => x.acc === acc); return f ? `${f.form} ${f.fy}, depositato il ${dIt(f.filed)}` : 'prospetto depositato'; };
+  const propBlock = (field, label, years) => {
+    const P = props[field] || {};
+    const got = years.filter((y) => P[y]);
+    if (!got.length) return '';
+    return `<div class="props"><p><strong>${esc(label)}</strong>: nei prospetti depositati ho trovato queste righe. Controllale; se sono giuste, registrale come valori tuoi (con il riferimento al deposito).</p>
+      <table class="full stmt"><tbody>${got.map((y) => `<tr><td><strong>${y}</strong> · ${esc(accTxt(P[y].acc))}<br><small>${P[y].parts.map((p) => `"${esc(p.l)}" ${fNum(p.v)}`).join(' + ')}</small></td><td>${fNum(P[y].v)}</td></tr>`).join('')}</tbody></table>
+      <div class="actions"><button class="btn light" data-act="prop-accept" data-v="${field}">Registra questi ${got.length} valori</button></div></div>`;
+  };
+  const hasAr = fs.some((f) => f.statements && f.statements.cf);
+  return `<div class="card warn"><p><strong>Owner earnings non calcolabili in alcuni anni.</strong> La formula è flusso di cassa operativo − capex di mantenimento.</p>
+    ${missCfo.length ? `<p>Manca il <strong>flusso di cassa operativo</strong> in ${span(missCfo)}.</p>` : ''}
+    ${missMaint.length ? `<p>Manca il <strong>capex di mantenimento</strong> in ${span(missMaint)}. Non è una voce di bilancio: è una tua stima. ${rule === 'dep' ? `Hai scelto la regola "uguale agli ammortamenti", ma gli ammortamenti mancano in ${span(missDep)}.` : 'Inseriscilo in Riclassificati → Dati di mercato, oppure scegli una regola:'}</p>${ruleChips}` : ''}
+    ${propBlock('cfo', 'Flusso di cassa operativo', missCfo)}${propBlock('depreciation', 'Ammortamenti', missDep)}
+    ${(missCfo.length || missDep.length) && !hasAr ? `<p>Questi numeri di solito mancano perché la società usa un codice XBRL suo. Scarica i prospetti in <a href="#/c/${esc(co.ticker)}/depositati">Come depositati</a>: qui vedrai le righe esatte del 10-K da confermare.</p>` : ''}</div>`;
 }
 
 function statementsView(c) {
@@ -430,14 +443,16 @@ function statementsView(c) {
     const cells = ys.map((y) => {
       const yv = A.vals[y] || {}; const v = yv[f.id];
       const raw = co.years[y] || {}; const man = raw.man && raw.man[f.id];
-      const fromAr = (yv.__ar || []).includes(f.id);
-      const derived = (yv.__calc || []).includes(f.id) || (!(raw.v && ok(raw.v[f.id])) && ok(v));
+      const derived = (yv.__calc || []).includes(f.id);
+      const lack = !ok(v) && yv.__miss && yv.__miss[f.id];
+      const ref = raw.ref && raw.ref[f.id];
+      const tip = derived ? `Calcolato: ${yv.__why[f.id]}` : lack ? `Non calcolabile: manca ${lack.map((k) => (F[k] ? F[k].it : k)).join(', ')}` : man ? `Inserito da te${ref ? ' · ' + ref : ''}` : ok(v) ? (raw.v && ok(raw.v[f.id]) ? `Dal bilancio · ${raw.src || ''}` : 'Prezzo dallo storico') : 'Non presente nei dati del bilancio';
       let shown;
       if (mode === 'p' && base && f.t === 'm') {
         const p = incOf(A, y, f.id, base), p0 = incOf(A, y - 1, f.id, base);
         shown = fPct(p) + (f.id !== base && ok(p) && ok(p0) ? ppTag((p - p0) * 100, st === 'is' ? (GOOD_UP.has(f.id) ? 1 : -1) : 0) : '');
-      } else shown = cellBy(f.t === 'm' ? 'n' : f.t, v);
-      return `<td class="${derived ? 'der' : ''} ${fromAr ? 'arf' : ''} ${man ? 'man' : ''}" ${fromAr ? 'title="Preso dal prospetto come depositato"' : ''} data-act="cell" data-fy="${y}" data-f="${f.id}">${shown}</td>`;
+      } else shown = lack ? '<span class="nc">n.c.</span>' : cellBy(f.t === 'm' ? 'n' : f.t, v);
+      return `<td class="${derived ? 'der' : ''} ${man ? 'man' : ''}" title="${esc(tip)}" data-act="cell" data-fy="${y}" data-f="${f.id}">${shown}</td>`;
     }).join('');
     const a = metric(A, f.id, from), b = metric(A, f.id, to);
     const delta = showDelta ? `<td class="${sign(b - a)}">${ok(a) && ok(b) && a !== 0 ? fPct((b - a) / Math.abs(a), 0) : '—'}</td>` : '';
@@ -450,7 +465,7 @@ function statementsView(c) {
       <button class="chip ${showDelta ? 'on' : ''}" data-act="delta">Variazione ${from}→${to}</button></div></div>
     <div class="scroll sticky1"><table class="full stmt"><thead><tr><th>${esc(co.cur || '')} mln</th>${showDelta ? '<th>Δ</th>' : ''}${ys.map((y) => `<th><button class="linkbtn" data-act="year-menu" data-fy="${y}">${y}</button><small>${esc(dIt(co.years[y] && co.years[y].end))}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
     ${empty.length ? `<p class="note">Voci non presenti nei bilanci di ${esc(co.ticker)} per questi anni: ${empty.map(esc).join(', ')}.${st === 'is' && empty.includes(F.costOfRevenue.it) && !empty.includes(F.totalOpex.it) ? ' Succede con le società che espongono i costi per natura (personale, carburante, servizi…): li trovi sommati in "Altri costi operativi" e, voce per voce, in "Come depositati".' : ''} <button class="linkbtn" data-act="show-empty">Mostrale per inserire un valore</button></p>` : app.ui.showEmpty ? '<p class="note"><button class="linkbtn" data-act="show-empty">Nascondi le voci vuote</button></p>' : ''}
-    <p class="note">Tocca un valore per correggerlo. <span class="der-s">Corsivo</span> = calcolato dall'app o preso dai prospetti come depositati (sottolineato) quando la SEC non dà la voce con un codice standard; <span class="man-s">punto</span> = inserito o incollato da te (gli aggiornamenti dalla SEC non lo sovrascrivono). Tocca l'anno per vederne la fonte o eliminarlo.</p>
+    <p class="note">Tocca un valore per correggerlo. <span class="der-s">Corsivo</span> = calcolato dall'app con una formula esatta, solo se ci sono tutte le voci (tieni il puntatore sopra per vederla); <span class="nc">n.c.</span> = non calcolabile, manca una voce (il puntatore dice quale); — = voce non presente nel bilancio; <span class="man-s">punto</span> = inserito o incollato da te (gli aggiornamenti dalla SEC non lo sovrascrivono). Tocca l'anno per vederne la fonte o eliminarlo.</p>
     ${mode === 'p' && base ? `<p class="note">In percentuale ${st === 'is' ? 'dei ricavi' : 'del totale attivo'}; sotto, la variazione in punti percentuali rispetto all'anno prima${st === 'is' ? ' (verde = migliora il margine, rosso = lo peggiora)' : ''}.</p>` : ''}
     <div class="actions">${co.cik ? '<button class="btn light" data-act="sec">Aggiorna dalla SEC</button>' : ''}<button class="btn light" data-act="paste">Incolla una tabella</button><button class="btn light" data-act="add-year">Aggiungi esercizio</button></div></div>
     ${st === 'is' ? costRanking(c) : ''}`;
@@ -464,7 +479,7 @@ function ppTag(pp, dir) {
   const cls = Math.abs(pp) < 0.05 || !dir ? '' : (pp > 0) === (dir > 0) ? 'up' : 'down';
   return `<small class="dpp ${cls}">${pp > 0 ? '+' : ''}${nf(1).format(pp)} pp</small>`;
 }
-const COSTS = [['costOfRevenue', 'Costo del venduto'], ['sga', 'Spese generali, amministrative e di vendita'], ['rnd', 'Ricerca e sviluppo'], ['daIs', 'Ammortamenti'], ['unusual', 'Oneri straordinari'], ['otherOpex', 'Altri costi operativi (differenza)'], ['interestExpense', 'Interessi passivi'], ['incomeTax', 'Imposte sul reddito']];
+const COSTS = [['costOfRevenue', 'Costo del venduto'], ['sga', 'Spese generali, amministrative e di vendita'], ['rnd', 'Ricerca e sviluppo'], ['daIs', 'Ammortamenti'], ['unusual', 'Oneri straordinari'], ['otherOpex', 'Costi operativi non attribuiti alle voci sopra (ricavi − reddito operativo − voci elencate)'], ['interestExpense', 'Interessi passivi'], ['incomeTax', 'Imposte sul reddito']];
 function costInc(A, y, id) {
   if (id !== 'otherOpex') return incOf(A, y, id);
   const v = A.vals[y]; if (!v || !ok(v.revenue) || !ok(v.operatingIncome) || !v.revenue) return null;
@@ -497,7 +512,16 @@ function cellEditor(co, fy, fid) {
   const unit = f.t === 'm' ? `${co.cur || ''} milioni` : f.t === 'ps' ? `${co.cur || ''} per azione` : f.t === 'sh' ? 'milioni di azioni' : '';
   return `<h2 class="sec">${esc(f.it)} · ${fy}</h2>
     <label class="field">Valore (${unit})<input id="cell-v" inputmode="decimal" value="${ok(v) ? String(v).replace('.', ',') : ''}" autofocus></label>
-    <p class="note">${y.man && y.man[fid] ? 'Valore inserito da te.' : ok(v) ? `Fonte: ${esc(y.src || '—')}.` : 'Nessun valore: se lasci vuoto, l’app lo calcola quando può.'} Usa il segno meno per le uscite (capex, dividendi pagati).</p>
+    <p class="note">${(() => {
+      const yv = yearValues(co, fy) || {};
+      const ref = y.ref && y.ref[fid];
+      if (y.man && y.man[fid]) return `Valore inserito da te${ref ? ` (${esc(ref)})` : ''}.`;
+      if (ok(v)) return `Fonte: ${esc(y.src || '—')}.`;
+      if ((yv.__calc || []).includes(fid)) return `Calcolato dall'app: ${esc(yv.__why[fid])} = ${esc(fNum(yv[fid]))}. Se inserisci un valore, vale il tuo.`;
+      const fm = FORMULAS.find((x) => x.id === fid);
+      if (yv.__miss && yv.__miss[fid]) return `Non calcolabile. Formula: ${esc(fm ? fm.t : '')}. Manca: ${yv.__miss[fid].map((k) => esc(F[k] ? F[k].it : k)).join(', ')}.`;
+      return 'La voce non c’è nei dati del bilancio. Se la società non la ha, puoi scrivere 0; altrimenti lascia vuoto e i calcoli che la usano risulteranno non calcolabili.';
+    })()} Usa il segno meno per le uscite (capex, dividendi pagati).</p>
     <div class="actions"><button class="btn" data-act="cell-save" data-fy="${fy}" data-f="${fid}">Salva</button>
       ${y.man && y.man[fid] ? `<button class="btn light" data-act="cell-clear" data-fy="${fy}" data-f="${fid}">Togli il mio valore</button>` : ''}
       <button class="btn light" data-act="close">Annulla</button></div>`;
@@ -671,7 +695,7 @@ function filingModal(co, acc) {
   app.arSel = sel;
   let content = '';
   if (sel.file) content = app.arHtml && app.arHtml.file === sel.file ? reportTable(app.arHtml.p, `${f.form} ${f.fy}`) : '<p class="note">Carico…</p>';
-  else if (sel.key && f.statements[sel.key]) { const k = SEC.scaleFactors(filingsOf(co.ticker), sel.key, anchorOf(analyze(withAr(co)))).get(f.acc) || 1; content = reportTable(f.statements[sel.key], `${f.form} ${f.fy} — depositato il ${dIt(f.filed)}`, k); }
+  else if (sel.key && f.statements[sel.key]) { const k = SEC.scaleFactors(filingsOf(co.ticker), sel.key, anchorOf(analyze(co))).get(f.acc) || 1; content = reportTable(f.statements[sel.key], `${f.form} ${f.fy} — depositato il ${dIt(f.filed)}`, k); }
   const notes = (f.reports || []).filter((r) => !/^Cover|Document and Entity/i.test(r.short));
   return `<div class="mhead"><h2 class="sec">${esc(f.form)} · esercizio ${f.fy}</h2><button class="iconbtn" data-act="close" aria-label="Chiudi">✕</button></div>
     <div class="chips">${tabs.map((k) => `<button class="chip ${!sel.file && sel.key === k ? 'on' : ''}" data-act="arsel" data-acc="${acc}" data-k="${k}">${esc(f.statements[k].short || k)}</button>`).join('')}</div>
@@ -686,21 +710,27 @@ function ratiosView(c) {
   const ys = windowYears(A, from, to).slice().reverse();
   const open = app.ui.ratioOpen;
   const groups = [...new Set(RATIOS.map((r) => r.grp))];
+  const never = [];
+  const missTxt = (y, id) => { const m = (A.miss[y] || {})[id] || []; return m.length ? 'manca ' + [...new Set(m.map((k) => (k.startsWith('prev:') ? (F[k.slice(5)] ? F[k.slice(5)].it + ' dell\'anno prima' : 'l\'anno precedente') : F[k] ? F[k].it : k)))].join(', ') : 'dati insufficienti'; };
   const body = groups.map((g) => {
     const rows = RATIOS.filter((r) => r.grp === g).map((R) => {
       const vals = ys.map((y) => A.ratios[y][R.id]);
-      if (!vals.some(ok)) return '';
-      const cells = vals.map((v) => { const p = passes(R.thr, v); return `<td class="${p === true ? 'pass' : p === false ? 'fail' : ''}">${cellBy(R.fmt, v)}</td>`; }).join('');
+      if (!vals.some(ok)) { never.push(R.it); return ''; }
+      const cells = vals.map((v, i) => { if (!ok(v)) return `<td title="Non calcolabile: ${esc(missTxt(ys[i], R.id))}"><span class="nc">n.c.</span></td>`; const p = passes(R.thr, v); return `<td class="${p === true ? 'pass' : p === false ? 'fail' : ''}">${cellBy(R.fmt, v)}</td>`; }).join('');
       const g2 = ['pct', 'x'].includes(R.fmt) ? null : cagr(A, R.id, from, to);
-      const extra = `<td>${cellBy(R.fmt, avg(A, R.id, from, to))}</td><td class="${sign(g2)}">${g2 == null ? '' : fPct(g2)}</td>`;
+      const av = avg(A, R.id, from, to), gaps = gapYears(A, R.id, from, to);
+      const extra = `<td ${!ok(av) && gaps.length ? `title="Media non calcolabile: manca il valore di ${gaps.join(', ')}"` : ''}>${!ok(av) && gaps.length ? '<span class="nc">n.c.</span>' : cellBy(R.fmt, av)}</td><td class="${sign(g2)}">${g2 == null ? '' : fPct(g2)}</td>`;
+      const why = open === R.id ? ys.filter((y) => !ok(A.ratios[y][R.id])).map((y) => `<li><strong>${y}</strong>: ${esc(missTxt(y, R.id))}</li>`).join('') : '';
       const thr = R.thr ? `<small>${R.thr.op === '>=' ? '≥' : R.thr.op === '<=' ? '≤' : '>'} ${R.fmt === 'pct' ? fPct(R.thr.v, 0) : nf(R.thr.v % 1 ? 1 : 0).format(R.thr.v)}</small>` : '';
       const chart = open === R.id ? `<tr class="chartrow"><td colspan="${ys.length + 3}">${lineChart({ xs: ys.slice().reverse().map((y) => `${y}-06-30`), series: [{ name: R.it, values: ys.slice().reverse().map((y) => A.ratios[y][R.id]), color: PALETTE[0], area: true }], hlines: R.thr ? [{ y: R.thr.v, label: 'soglia', color: '#6b6b6b' }] : [], yfmt: (v) => fmtBy(R.fmt, v), xfmt: (d) => d.slice(0, 4), capfmt: (i) => { const yy = ys.slice().reverse()[i]; return `<strong>${yy}</strong> · ${fmtBy(R.fmt, A.ratios[yy][R.id])}`; }, label: R.it })}</td></tr>` : '';
-      return `<tr class="click" data-act="ratio" data-id="${R.id}"><td>${esc(R.it)}${thr}</td>${extra}${cells}</tr>${chart}`;
+      const whyRow = why ? `<tr class="chartrow"><td colspan="${ys.length + 3}"><p class="note">Anni non calcolabili:</p><ul class="nclist">${why}</ul></td></tr>` : '';
+      return `<tr class="click" data-act="ratio" data-id="${R.id}"><td>${esc(R.it)}${thr}</td>${extra}${cells}</tr>${chart}${whyRow}`;
     }).join('');
     return rows ? `<tr class="grp"><td colspan="${ys.length + 3}">${g}</td></tr>${rows}` : '';
   }).join('');
   return `<div class="card"><div class="scroll sticky1"><table class="full stmt ratios"><thead><tr><th>${esc(co.cur || '')}</th><th>Media</th><th>CAGR</th>${ys.map((y) => `<th>${y}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>
-    <p class="note">Verde e rosso: rispetto alle soglie del tuo foglio. Tocca un indice per vederne il grafico. Importi in milioni. Il ROIC usa un'aliquota del ${fPct(A.o.taxRate, 0)}, come nel foglio.</p></div>`;
+    <p class="note">Verde e rosso: rispetto alle soglie del tuo foglio. Tocca un indice per vederne il grafico e, per gli anni <span class="nc">n.c.</span> (non calcolabili), quale voce manca. La media si calcola solo se ci sono tutti gli anni della finestra. Importi in milioni. Il ROIC usa un'aliquota del ${fPct(A.o.taxRate, 0)}, come nel foglio.</p>
+    ${never.length ? `<p class="note">Non calcolabili in nessun anno della finestra (mancano voci nel bilancio): ${never.map(esc).join(', ')}.</p>` : ''}</div>`;
 }
 
 // ---------------- Checklist ----------------
@@ -736,7 +766,7 @@ function valueView(c) {
     ${iv && iv.scen ? `<tr class="sum"><td>Valore intrinseco</td>${iv.scen.map((s) => `<td>${fM(s.value)}</td>`).join('')}</tr>
     <tr><td>Peso del valore terminale</td>${iv.scen.map((s) => `<td>${fPct(s.tvShare, 0)}</td>`).join('')}</tr>
     <tr><td>Per azione</td>${iv.scen.map((s) => `<td>${fPs(ok(s.value) && mkt.shares ? s.value / mkt.shares : null)}</td>`).join('')}</tr>` : ''}
-    </tbody></table></div>${iv && Math.abs((iv.probs || 0) - 1) > 0.001 ? `<p class="err">Le probabilità sommano a ${fPct(iv.probs, 0)}: devono fare 100%.</p>` : ''}`;
+    </tbody></table></div>${(() => { const pr = sc.reduce((a, x) => a + (ok(x.p) ? x.p : 0), 0); return Math.abs(pr - 1) > 0.001 ? `<p class="err">Le probabilità sommano a ${fPct(pr, 0)}: devono fare 100%.</p>` : ''; })()}`;
   const res = iv && ok(iv.weighted) ? `<div class="kv"><span>Valore intrinseco ponderato</span><strong>${fM(iv.weighted)}</strong></div>
     <div class="kv"><span>Capitalizzazione di mercato</span><span>${fM(mkt.marketCap)}</span></div>
     <div class="kv"><span>Valore / capitalizzazione (> 1,5 consigliato)</span><strong class="${!ok(iv.ratio) ? '' : iv.ratio >= 1.5 ? 'up' : iv.ratio < 1 ? 'down' : ''}">${fX(iv.ratio)}</strong></div>
@@ -1217,6 +1247,7 @@ async function onClick(e) {
       case 'cell': openModal(cellEditor(co, el.dataset.fy, el.dataset.f)); break;
       case 'cell-save': case 'cell-clear': {
         const fy = el.dataset.fy, fid = el.dataset.f; const y = co.years[fy] || { v: {}, man: {} }; y.man ||= {};
+        if (y.ref) delete y.ref[fid];
         if (a === 'cell-clear') { delete y.man[fid]; delete y.v[fid]; toast('Valore tolto: al prossimo aggiornamento dalla SEC torna quello depositato'); }
         else { const raw = document.getElementById('cell-v').value.trim(); if (raw === '') { delete y.v[fid]; delete y.man[fid]; } else { const v = pnum(raw); if (v == null) return toast('Numero non valido'); y.v[fid] = v; y.man[fid] = true; } }
         co.years[fy] = y; await saveCo(co); closeModal(); break;
@@ -1239,6 +1270,19 @@ async function onClick(e) {
       case 'del-co': if (confirm(`Eliminare ${co.ticker} e tutti i suoi dati?`)) { await app.store.remove('co:' + co.ticker); for (const f of filingsOf(co.ticker)) await app.store.remove(`ar:${co.ticker}:${f.acc}`); for (const k of [...app.st.rep.keys()].filter((k) => k.startsWith(co.ticker + ':'))) await app.store.remove('rep:' + k); await reload(); scheduleSync(); location.hash = '#/'; } break;
       case 'arst': app.ui.arSt = el.dataset.v; saveUI(); render(); break;
       case 'armode': app.ui.arMode = el.dataset.v; saveUI(); render(); break;
+      case 'maint-rule': co.settings = { ...(co.settings || {}) }; if (el.dataset.v) co.settings.maintRule = el.dataset.v; else delete co.settings.maintRule; await saveCo(co); toast(el.dataset.v ? 'Capex di mantenimento = ammortamenti, per questo titolo' : 'Capex di mantenimento: lo inserisci tu'); render(); break;
+      case 'prop-accept': {
+        const field = el.dataset.v; const P = app.props && app.props.ticker === co.ticker ? app.props.props[field] : null; if (!P) break;
+        const fs = filingsOf(co.ticker); let n = 0;
+        for (const [fy, p] of Object.entries(P)) {
+          const y = co.years[fy]; if (!y || ok(y.v[field])) continue;
+          const f = fs.find((x) => x.acc === p.acc);
+          y.v[field] = p.v; (y.man ||= {})[field] = true;
+          (y.ref ||= {})[field] = `${f ? `${f.form} ${f.fy} depositato il ${dIt(f.filed)}` : 'prospetto depositato'}: ${p.parts.map((x) => `"${x.l}"`).join(' + ')}`;
+          n++;
+        }
+        await saveCo(co); toast(`${n} valori registrati con il riferimento al 10-K`); render(); break;
+      }
       case 'show-empty': app.ui.showEmpty = !app.ui.showEmpty; saveUI(); render(); break;
       case 'arflat': app.ui.arFlat = el.dataset.v === '1'; saveUI(); render(); break;
       case 'argrp': {
@@ -1409,7 +1453,7 @@ async function onClick(e) {
       case 'snap-del': if (confirm('Eliminare questa valutazione salvata?')) { co.snapshots = (co.snapshots || []).filter((s) => s.id !== el.dataset.id); await saveCo(co); render(); } break;
       case 'snap-note': { const s = (co.snapshots || []).find((x) => x.id === el.dataset.id); const t = prompt('Nota su questa valutazione:', s.note || ''); if (t == null) return; s.note = t.trim(); await saveCo(co); render(); break; }
       case 'x-xlsx': { setBusy('Preparo il file Excel…'); const reps = [...app.st.rep.entries()].filter(([k]) => k.startsWith(co.ticker + ':')).map(([, v]) => v); const blob = await X.companyWorkbook(ctx(co), filingsOf(co.ticker), reps); X.download(X.fileName(co, 'xlsx'), blob); setBusy(null); break; }
-      case 'x-csv': X.download(X.fileName(co, 'csv'), new Blob([X.statementsCSV(co, analyze(withAr(co)))], { type: 'text/csv;charset=utf-8' })); break;
+      case 'x-csv': X.download(X.fileName(co, 'csv'), new Blob([X.statementsCSV(co, analyze(co))], { type: 'text/csv;charset=utf-8' })); break;
       case 'x-json': {
         const recs = (await app.store.rawAll()).filter((r) => !r.deleted && (r.id === 'co:' + co.ticker || r.id.startsWith(`ar:${co.ticker}:`) || r.id.startsWith(`rep:${co.ticker}:`))).map(({ dirty, ...r }) => r);
         X.download(X.fileName(co, 'json'), new Blob([JSON.stringify(X.companyExport(co.ticker, recs))], { type: 'application/json' })); break;

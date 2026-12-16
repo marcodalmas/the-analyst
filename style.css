@@ -534,3 +534,10 @@ table.grouped td:first-child { min-width: 230px; }
 td.arf { text-decoration: underline dotted #9aa5ad; text-underline-offset: 3px; }
 .card.warn { border-left: 3px solid #b5802a; background: #fbf6ec; }
 .card.warn p { margin: 0; font-size: 13px; line-height: 1.5; }
+.nc { color: #a2672a; font-size: 11px; font-style: normal; letter-spacing: .02em; }
+ul.nclist { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
+.props { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e6dcc6; }
+.props p { font-size: 13px; }
+.props small { color: var(--muted); }
+.card.warn > p + p { margin-top: 6px; }
+.card.warn .chips { margin-top: 8px; }

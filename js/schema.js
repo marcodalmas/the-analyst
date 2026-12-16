@@ -34,8 +34,6 @@ export const FIELDS = [
     al: ['depreciation/ amortization', 'depreciation and amortization'] },
   { id: 'unusual', st: 'is', t: 'm', it: 'Oneri (proventi) straordinari',
     sec: ['RestructuringCharges', 'AssetImpairmentCharges'], al: ['unusual expense (income)', 'restructuring charges'] },
-  { id: 'otherOpex', st: 'is', t: 'm', it: 'Altri costi operativi', calc: 1,
-    sec: [], al: ['other operating expenses, total', 'other operating expense'] },
   { id: 'totalOpex', st: 'is', t: 'm', it: 'Costi operativi totali', sum: 1,
     sec: ['CostsAndExpenses', 'OperatingCostsAndExpenses', 'OperatingExpenses', 'CostsAndExpensesExcludingInterest'], al: ['total operating expense', 'total operating expenses', 'total costs and expenses', 'costs and expenses'] },
   { id: 'operatingIncome', st: 'is', t: 'm', it: 'Reddito operativo (EBIT)', sum: 1,
@@ -175,7 +173,7 @@ export const FIELDS = [
   { id: 'priceEnd', st: 'mk', t: 'ps', it: 'Prezzo a fine esercizio', al: ['prezzo azione alla fine dell’anno', "prezzo azione alla fine dell'anno", 'price at year end'] },
   { id: 'priceAvg', st: 'mk', t: 'ps', it: 'Prezzo medio dell’esercizio', al: ['prezzo medio dell’azione alla fine dell’anno', 'prezzo medio', 'average price'] },
   { id: 'marketCap', st: 'mk', t: 'm', it: 'Capitalizzazione a fine esercizio', al: ['market capitalization at the end of the year', 'market capitalization', 'capitalizzazione'] },
-  { id: 'maintCapex', st: 'mk', t: 'm', it: 'Capex di mantenimento (stima)', al: ['maintenance capex', 'capex di mantenimento'] },
+  { id: 'maintCapex', st: 'mk', t: 'm', it: 'Capex di mantenimento', al: ['maintenance capex', 'capex di mantenimento'] },
 ];
 
 export const F = Object.fromEntries(FIELDS.map((f) => [f.id, f]));
@@ -199,44 +197,37 @@ export function matchLabel(label, st) {
 }
 
 /** Calcola le voci mancanti che si possono ricavare dalle altre (non sovrascrive i valori presenti). */
-export function fillDerived(v) {
-  const has = (k) => v[k] != null && Number.isFinite(v[k]);
-  const out = { ...v };
-  const set = (k, val) => { if (!has(k) && val != null && Number.isFinite(val)) { out[k] = val; (out.__calc ||= []).push(k); } };
-  const g = (k) => (out[k] != null && Number.isFinite(out[k]) ? out[k] : null);
-  if (g('revenue') != null && g('costOfRevenue') != null) set('grossProfit', g('revenue') - g('costOfRevenue'));
-  if (g('cash') != null) set('cashAndSTI', g('cash') + (g('shortTermInvestments') || 0));
-  const debtParts = ['shortTermDebt', 'currentLTDebt', 'longTermDebt'].map(g);
-  if (debtParts.some((x) => x != null)) set('totalDebt', debtParts.reduce((a, b) => a + (b || 0), 0));
-  if (g('totalAssets') != null && g('totalEquity') != null) set('totalLiabilities', g('totalAssets') - g('totalEquity'));
-  if (g('netIncomeTotal') == null && g('netIncome') != null && g('minorityIs') != null) set('netIncomeTotal', g('netIncome') - g('minorityIs'));
-  // Senza quote di terzi l'utile complessivo coincide con quello del gruppo.
-  if (g('netIncomeTotal') == null && g('netIncome') != null && g('minorityIs') == null) set('netIncomeTotal', g('netIncome'));
-  // Costi operativi totali = ricavi − reddito operativo; "altri" = la parte non spiegata dalle voci standard
-  // (per le società che espongono i costi per natura: personale, carburante, servizi…).
-  if (g('revenue') != null && g('operatingIncome') != null) {
-    set('totalOpex', g('revenue') - g('operatingIncome'));
-    const known = ['costOfRevenue', 'sga', 'rnd', 'daIs', 'unusual'].reduce((a, k) => a + (g(k) || 0), 0);
-    const other = g('totalOpex') - known;
-    if (Math.abs(other) > Math.abs(g('revenue')) * 0.002) set('otherOpex', other);
-  }
+// Voci calcolate dall'app: solo formule esatte, e solo se TUTTE le voci della formula ci sono.
+// Se ne manca anche una, la voce resta vuota e l'app dice quale manca (nessuna stima, nessuno zero presunto).
+// rule: 'dep' = regola scelta dall'utente per il titolo (capex di mantenimento = ammortamenti).
+export const FORMULAS = [
+  { id: 'grossProfit', f: ['revenue', '-costOfRevenue'], t: 'Ricavi − Costo del venduto' },
+  { id: 'cashAndSTI', f: ['cash', '+shortTermInvestments'], t: 'Liquidità + Investimenti a breve' },
+  { id: 'totalDebt', f: ['shortTermDebt', '+currentLTDebt', '+longTermDebt'], t: 'Debiti a breve + Quota corrente debiti a lungo + Debiti a lungo' },
+  { id: 'netIncomeTotal', f: ['netIncome', '-minorityIs'], t: 'Utile netto − Utile di terzi (con il suo segno)' },
+  { id: 'cfNetIncome', f: ['netIncomeTotal'], t: 'Utile netto comprese le quote di terzi (conto economico)' },
+  { id: 'stockNet', f: ['stockIssued', '+buybacks'], t: 'Emissioni di azioni + Riacquisti' },
+  { id: 'otherInvesting', f: ['cfi', '-capex'], t: 'Flusso da investimenti − Capex' },
+  { id: 'maintCapex', f: ['depreciation'], t: 'Regola scelta da te per questo titolo: capex di mantenimento = ammortamenti', rule: 'dep' },
+  { id: 'marketCap', f: ['priceEnd', '*sharesOutstanding'], t: 'Prezzo a fine esercizio × Azioni in circolazione' },
+];
 
-  if (g('cfNetIncome') == null) set('cfNetIncome', g('netIncomeTotal') ?? g('netIncome'));
-  if (g('stockNet') == null && (g('buybacks') != null || g('stockIssued') != null)) set('stockNet', (g('stockIssued') || 0) + (g('buybacks') || 0));
-  if (g('cfi') != null && g('capex') != null) set('otherInvesting', g('cfi') - g('capex'));
-  // Poste non monetarie e capitale circolante: se mancano, si ricavano dal flusso operativo.
-  if (g('cfo') != null && g('cfNetIncome') != null && g('depreciation') != null) {
-    if (g('nonCashItems') == null && g('changesWC') == null) {
-      set('nonCashItems', (g('sbc') || 0));
-      set('changesWC', g('cfo') - g('cfNetIncome') - g('depreciation') - (g('deferredTaxes') || 0) - (g('sbc') || 0));
-    } else if (g('changesWC') == null) {
-      set('changesWC', g('cfo') - g('cfNetIncome') - g('depreciation') - (g('deferredTaxes') || 0) - g('nonCashItems'));
-    } else if (g('nonCashItems') == null) {
-      set('nonCashItems', g('cfo') - g('cfNetIncome') - g('depreciation') - (g('deferredTaxes') || 0) - g('changesWC'));
+export function fillDerived(v, opts = {}) {
+  const ok = (x) => x != null && Number.isFinite(x);
+  const out = { ...v };
+  const why = {}, miss = {};
+  for (let pass = 0; pass < 2; pass++) {
+    for (const F of FORMULAS) {
+      if (ok(out[F.id]) || (F.rule && opts.maintRule !== F.rule)) continue;
+      const ops = F.f.map((x) => ({ op: /^[-+*]/.test(x) ? x[0] : '+', k: x.replace(/^[-+*]/, '') }));
+      const lack = ops.filter((o) => !ok(out[o.k])).map((o) => o.k);
+      if (lack.length) { miss[F.id] = lack; continue; }
+      let val = 0;
+      ops.forEach((o, i) => { const x = out[o.k]; if (i === 0) val = x; else if (o.op === '-') val -= x; else if (o.op === '*') val *= x; else val += x; });
+      out[F.id] = val; (out.__calc ||= []).push(F.id); why[F.id] = F.t; delete miss[F.id];
     }
   }
-  if (g('maintCapex') == null && g('depreciation') != null) set('maintCapex', g('depreciation'));
-  if (g('marketCap') == null && g('priceEnd') != null && g('sharesOutstanding') != null) set('marketCap', g('priceEnd') * g('sharesOutstanding'));
+  out.__why = why; out.__miss = miss;
   return out;
 }
 
@@ -248,13 +239,7 @@ export function yearValues(co, fy) {
   const auto = (co.auto && co.auto[fy]) || {};
   const v = { ...y.v };
   for (const [k, x] of Object.entries(auto)) if (v[k] == null && x != null) v[k] = x;
-  // Voci mancanti ricavate dai prospetti come depositati (proprietà non salvata, vedi app.js).
-  const ar = (co.__ar && co.__ar[fy]) || {};
-  const fromAr = [];
-  for (const [k, x] of Object.entries(ar)) if (v[k] == null && x != null) { v[k] = x; fromAr.push(k); }
-  const out = fillDerived(v);
-  if (fromAr.length) out.__ar = fromAr;
-  return out;
+  return fillDerived(v, { maintRule: co.settings && co.settings.maintRule });
 }
 
 export const sortedYears = (co) => Object.keys(co.years || {}).map(Number).sort((a, b) => a - b);
